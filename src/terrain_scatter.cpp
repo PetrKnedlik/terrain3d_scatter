@@ -163,6 +163,10 @@ float TerrainScatter::get_terrain_height(const Vector3 &p_global) const {
 	return (float)(double)v;
 }
 
+float TerrainScatter::get_vertex_height(int64_t p_x, int64_t p_z, double p_spacing) const {
+	return get_terrain_height(Vector3((p_x + 1e-3) * p_spacing, 0.f, (p_z + 1e-3) * p_spacing)); // (just inside: it rounds down)
+}
+
 float TerrainScatter::get_drawn_height(const Vector3 &p_global) const {
 	Object *d = get_data(get_terrain());
 	if (!d) return NAN;
@@ -172,7 +176,7 @@ float TerrainScatter::get_drawn_height(const Vector3 &p_global) const {
 }
 
 float TerrainScatter::get_base_height(const Vector3 &p_global) {
-	const float h = get_terrain_height(p_global);
+	const float h = get_drawn_height(p_global);
 	if (!std::isfinite(h)) return h;
 	const sc::DeltaStore &d = terrain_delta();
 	Object *t = get_terrain();
@@ -2052,17 +2056,12 @@ bool build_path_def(const TerrainPath *p_path, const sc::TerrainView *p_terrain,
 	std::vector<float> ys(n, 0.f);
 	if (p_terrain) {
 		sc::TerrainView::Cursor cur;
-		float last = NAN;
-		for (int i = 0; i < n; i++) {
-			if (p_path->get_height_mode() == 1) {
-				ys[i] = cl[i].y - p_path->get_surface_offset();
-				continue;
-			}
+		std::vector<float> line_y(n);
+		for (int i = 0; i < n; i++) line_y[i] = cl[i].y;
+		ys = sc::path_heights(line_y, p_path->get_surface_offset(), p_path->get_height_mode() == 1, [&](size_t p_i) {
 			sc::TerrainSample ts;
-			if (sc::sample_terrain(*p_terrain, cl[i].x, cl[i].z, ts, cur)) last = ts.y;
-			ys[i] = std::isfinite(last) ? last : cl[i].y - p_path->get_surface_offset();
-		}
-		for (int i = 0; i < n && !std::isfinite(last); i++) ys[i] = cl[i].y; // never sampled: keep the curve
+			return sc::sample_terrain(*p_terrain, cl[p_i].x, cl[p_i].z, ts, cur) ? (float)ts.y : NAN;
+		});
 		if (p_path->get_height_mode() == 0 && p_path->get_path_mode() == 1 && p_path->get_seat_low()) {
 			// a river on a side slope sits as low as the ground at its downhill edge (real ones do): seated on the centre line
 			// its downhill bank would be a thin ridge piled up beside the channel, which the water runs over
@@ -3519,7 +3518,7 @@ void TerrainScatter::on_maps_edited(const AABB &p_area) {
 		if (b.size == Vector3()) continue;
 		const bool x = b.position.x <= p_area.position.x + p_area.size.x && p_area.position.x <= b.position.x + b.size.x;
 		const bool z = b.position.z <= p_area.position.z + p_area.size.z && p_area.position.z <= b.position.z + b.size.z;
-		if (x && z && pth->get_height_mode() == 0) mark_cells_dirty(cells_of(b), "terrain sculpted under a path");
+		if (x && z) mark_cells_dirty(cells_of(pth->get_height_mode() == 0 ? b : p_area), "terrain sculpted under a path"); // its own heights: only where it was sculpted
 	}
 	mark_dependents(p_area); // E1: Height, Smooth and Slope strokes that meet the change are worked out again on the new ground
 	if (rules_active()) { // texture overrides follow the new ground (slopes and hollows look a little way around)

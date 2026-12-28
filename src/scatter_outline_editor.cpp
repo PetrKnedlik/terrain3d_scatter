@@ -3,9 +3,14 @@
 #include <godot_cpp/classes/os.hpp>
 #include "terrain_path.h"
 
+#include <algorithm>
 #include <cmath>
 
+#include <godot_cpp/classes/button.hpp>
 #include <godot_cpp/classes/curve3d.hpp>
+#include <godot_cpp/classes/editor_interface.hpp>
+#include <godot_cpp/classes/editor_settings.hpp>
+#include <godot_cpp/classes/shortcut.hpp>
 #include <godot_cpp/classes/editor_plugin.hpp>
 #include <godot_cpp/classes/editor_undo_redo_manager.hpp>
 #include <godot_cpp/classes/font.hpp>
@@ -31,7 +36,7 @@ using namespace godot;
 
 static constexpr float PICK_PX = 12.f; // handle pick radius in screen pixels
 static constexpr float DRAG_DEAD_PX = 4.f; // a click moves nothing until the mouse has moved this far
-static constexpr float HANDLE_PX = 7.f; // drawn handle radius (constant on screen, so it "scales with camera distance")
+static constexpr float HANDLE_PX = 7.f; // drawn handle radius 12 m from the camera (handle_scale)
 static constexpr float WHEEL_STEP = 1.08f;
 static constexpr float MIN_RADIUS = 0.5f;
 static constexpr float HEIGHT_KNOB_PX = 46.f; // D3: the height knob sits this far above the selected path point
@@ -57,6 +62,25 @@ static bool to_screen(Camera3D *p_cam, const Vector3 &p_world, Vector2 &r_out) {
 	if (p_cam->is_position_behind(p_world)) return false;
 	r_out = p_cam->unproject_position(p_world);
 	return true;
+}
+
+// Handles shrink with distance, less than the scene does, so they stay easy to grab.
+static float handle_scale(Camera3D *p_cam, const Vector3 &p_world) {
+	const float dist = p_cam->get_projection() == Camera3D::PROJECTION_ORTHOGONAL ? (float)p_cam->get_size() : (float)p_cam->get_global_position().distance_to(p_world);
+	return std::min(1.4f, std::max(0.55f, std::sqrt(12.f / std::max(0.1f, dist))));
+}
+
+static float pick_px(float p_scale) { return PICK_PX * std::min(1.f, std::max(0.7f, p_scale)); }
+
+// A handle's small filled shape, not drawn off the overlay: a point beside the camera projects 100,000 px away, where float
+// rounding makes Godot's triangulation fail (an error in the Output panel per frame).
+static void fill_handle(Control *p_overlay, const PackedVector2Array &p_shape, const Color &p_color) {
+	const Rect2 view = Rect2(Vector2(), p_overlay->get_size()).grow(100.f);
+	for (const Vector2 &p : p_shape)
+		if (view.has_point(p)) {
+			p_overlay->draw_colored_polygon(p_shape, p_color);
+			return;
+		}
 }
 
 static Vector3 bezier(const Vector3 &p0, const Vector3 &p1, const Vector3 &p2, const Vector3 &p3, float t) {
@@ -133,7 +157,7 @@ bool ScatterOutlineEditor::tangent_world(int p_index, bool p_out, Vector3 &r_wor
 	const Vector3 t = xf.basis.xform(p_out ? c->get_point_out(p_index) : c->get_point_in(p_index));
 	if (t.length_squared() < 1e-8f) return false;
 	const Vector3 p = xf.xform(c->get_point_position(p_index));
-	if (v->is_path()) { // P2: a path's handles are free in 3D (they set the slope of the curve too)
+	if (v->is_path() && keeps_heights()) { // P2: free in 3D (they set the slope of the curve too); following the terrain, only X and Z count
 		r_world = p + t;
 		return true;
 	}
@@ -190,9 +214,46 @@ bool ScatterOutlineEditor::height_knob_screen(Camera3D *p_camera, Vector2 &r_scr
 	Ref<Curve3D> c = v->get_curve();
 	if (c.is_null() || selected < 0 || selected >= c->get_point_count()) return false;
 	Vector2 s;
-	if (!to_screen(p_camera, v->get_global_transform().xform(c->get_point_position(selected)), s)) return false;
-	r_screen = s - Vector2(0.f, HEIGHT_KNOB_PX);
+	const Vector3 w = v->get_global_transform().xform(c->get_point_position(selected));
+	if (!to_screen(p_camera, w, s)) return false;
+	r_screen = s - Vector2(0.f, HEIGHT_KNOB_PX * handle_scale(p_camera, w));
 	return true;
+}
+
+// The 3D editor's Use Local Space button (the class isn't exposed, the button is an ordinary node), found by its shortcut:
+// its name and tooltip are translated.
+bool ScatterOutlineEditor::local_space() const {
+	Button *b = local_button_id ? Object::cast_to<Button>(UtilityFunctions::instance_from_id((int64_t)local_button_id)) : nullptr;
+	if (!b && !local_button_missing) {
+		EditorInterface *ei = EditorInterface::get_singleton();
+		Control *base = ei ? ei->get_base_control() : nullptr;
+		const Ref<EditorSettings> es = ei ? ei->get_editor_settings() : Ref<EditorSettings>();
+		const Ref<Shortcut> shortcut = es.is_valid() && es->has_shortcut("spatial_editor/local_coords") ? es->get_shortcut("spatial_editor/local_coords") : Ref<Shortcut>();
+		const TypedArray<Node> editors = base ? base->find_children("*", "Node3DEditor", true, false) : TypedArray<Node>();
+		Node *ed = editors.is_empty() ? nullptr : Object::cast_to<Node>(editors[0]);
+		const TypedArray<Node> buttons = ed ? ed->find_children("*", "Button", true, false) : TypedArray<Node>();
+		for (int i = 0; i < buttons.size() && !b; i++) {
+			Button *k = Object::cast_to<Button>(buttons[i]);
+			if (k && k->is_toggle_mode() && shortcut.is_valid() && k->get_shortcut() == shortcut) b = k;
+		}
+		local_button_missing = !b;
+		if (b) {
+			local_button_id = b->get_instance_id();
+			if (plugin) b->connect("toggled", Callable(plugin, "update_overlays").unbind(1));
+		}
+	}
+	return b && b->is_pressed();
+}
+
+// World space: the world's axes. Local space: Z along the path at the selected point, X across it, Y up. A running drag
+// keeps the axes it started with.
+Vector3 ScatterOutlineEditor::axis_dir(int p_axis) const {
+	if (dragging && (drag_axis >= 0 || drag_plane >= 0)) return drag_axes[p_axis];
+	const TerrainPath *p = Object::cast_to<TerrainPath>(get_volume());
+	Vector2 nrm;
+	if (p_axis == 1 || !p || !local_space() || !p->point_dir(selected, nrm)) return AXIS_DIR[p_axis];
+	const Vector3 x(nrm.x, 0.f, nrm.y);
+	return p_axis == 0 ? x : x.cross(AXIS_DIR[1]);
 }
 
 bool ScatterOutlineEditor::axis_arrow(Camera3D *p_camera, int p_code, Vector2 &r_base, Vector2 &r_tip, Vector3 *r_origin, float *r_px_per_m) const {
@@ -201,14 +262,14 @@ bool ScatterOutlineEditor::axis_arrow(Camera3D *p_camera, int p_code, Vector2 &r
 	Ref<Curve3D> c = v->get_curve();
 	if (c.is_null() || selected < 0 || selected >= c->get_point_count()) return false;
 	const int target = p_code / 3, axis = p_code % 3;
-	if (target == 0 && axis == 1) return false; // the point's Y: the height knob
+	if (axis == 1 && (target == 0 || !keeps_heights())) return false; // the point's Y: the height knob; a handle that follows the terrain has none
 	Vector3 o;
 	if (target == 0) o = v->get_global_transform().xform(c->get_point_position(selected));
 	else if (!tangent_world(selected, target == 2, o)) return false;
-	const float len_px = target == 0 ? AXIS_PX : AXIS_HANDLE_PX;
+	const float len_px = (target == 0 ? AXIS_PX : AXIS_HANDLE_PX) * handle_scale(p_camera, o);
 	const float metres = len_px * metres_per_px(p_camera, o);
 	Vector2 s0, s1;
-	if (metres <= 0.f || !to_screen(p_camera, o, s0) || !to_screen(p_camera, o + AXIS_DIR[axis] * metres, s1)) return false;
+	if (metres <= 0.f || !to_screen(p_camera, o, s0) || !to_screen(p_camera, o + axis_dir(axis) * metres, s1)) return false;
 	const Vector2 d = s1 - s0;
 	if (d.length() < 0.3f * len_px) return false; // the axis points (almost) at the camera: it can't be dragged well
 	r_base = s0;
@@ -224,14 +285,14 @@ bool ScatterOutlineEditor::plane_quad(Camera3D *p_camera, int p_code, PackedVect
 	Ref<Curve3D> c = v->get_curve();
 	if (c.is_null() || selected < 0 || selected >= c->get_point_count()) return false;
 	const int target = p_code / 3, normal = p_code % 3;
-	if (target == 0 && normal != 1) return false; // the point: X-Z only
+	if (normal != 1 && (target == 0 || !keeps_heights())) return false; // the point, and handles that follow the terrain: X-Z only
 	Vector3 o;
 	if (target == 0) o = v->get_global_transform().xform(c->get_point_position(selected));
 	else if (!tangent_world(selected, target == 2, o)) return false;
-	const float len_px = target == 0 ? AXIS_PX : AXIS_HANDLE_PX;
+	const float len_px = (target == 0 ? AXIS_PX : AXIS_HANDLE_PX) * handle_scale(p_camera, o);
 	const float m = len_px * metres_per_px(p_camera, o);
 	if (m <= 0.f) return false;
-	const Vector3 a = AXIS_DIR[(normal + 1) % 3], b = AXIS_DIR[(normal + 2) % 3];
+	const Vector3 a = axis_dir((normal + 1) % 3), b = axis_dir((normal + 2) % 3);
 	// a square between the two arrows, a quarter to a half of their length out (as in Godot), seen in perspective
 	static const float f[4][2] = { { 0.25f, 0.25f }, { 0.5f, 0.25f }, { 0.5f, 0.5f }, { 0.25f, 0.5f } };
 	r_quad.resize(4);
@@ -250,7 +311,7 @@ bool ScatterOutlineEditor::plane_quad(Camera3D *p_camera, int p_code, PackedVect
 // moved (Shift: a tenth), so grabbing the square anywhere doesn't jump it.
 void ScatterOutlineEditor::update_plane_drag(Camera3D *p_camera, const Vector2 &p_mouse, bool p_fine) {
 	if (!dragging || drag_plane < 0 || !p_camera) return;
-	const Vector3 n = AXIS_DIR[drag_plane % 3];
+	const Vector3 n = drag_axes[drag_plane % 3];
 	const Vector3 o = p_camera->project_ray_origin(p_mouse), d = p_camera->project_ray_normal(p_mouse);
 	const float dn = d.dot(n);
 	if (std::fabs(dn) < 1e-4f) return;
@@ -371,18 +432,19 @@ ScatterOutlineEditor::HitKind ScatterOutlineEditor::pick(Camera3D *p_camera, con
 	const Transform3D xf = v->get_global_transform();
 	{ // D3: the height knob of the selected path point comes first (it is drawn on top)
 		Vector2 ks;
-		if (height_knob_screen(p_camera, ks) && ks.distance_to(p_mouse) < PICK_PX) {
+		const float px = selected >= 0 && selected < c->get_point_count() ? pick_px(handle_scale(p_camera, xf.xform(c->get_point_position(selected)))) : PICK_PX;
+		if (height_knob_screen(p_camera, ks) && ks.distance_to(p_mouse) < px) {
 			r_index = selected;
 			return HIT_HEIGHT;
 		}
 		Vector3 kw;
-		if (width_knob_world(kw) && to_screen(p_camera, kw, ks) && ks.distance_to(p_mouse) < PICK_PX) {
+		if (width_knob_world(kw) && to_screen(p_camera, kw, ks) && ks.distance_to(p_mouse) < px) {
 			r_index = selected;
 			return HIT_WIDTH;
 		}
 		for (int code = 0; code < 9; code++) { // the axis arrows of the point and its handles (drawn on top)
 			Vector2 b, t;
-			if (axis_arrow(p_camera, code, b, t) && t.distance_to(p_mouse) < PICK_PX) {
+			if (axis_arrow(p_camera, code, b, t) && t.distance_to(p_mouse) < px) {
 				r_index = selected;
 				picked_axis = code;
 				return HIT_AXIS;
@@ -412,7 +474,7 @@ ScatterOutlineEditor::HitKind ScatterOutlineEditor::pick(Camera3D *p_camera, con
 	for (int side = 0; side < 2 && selected >= 0; side++) {
 		Vector3 tw;
 		Vector2 ts;
-		if (tangent_world(selected, side == 1, tw) && to_screen(p_camera, tw, ts) && ts.distance_to(p_mouse) < PICK_PX) {
+		if (tangent_world(selected, side == 1, tw) && to_screen(p_camera, tw, ts) && ts.distance_to(p_mouse) < pick_px(handle_scale(p_camera, tw))) {
 			r_index = selected;
 			return side == 1 ? HIT_TANGENT_OUT : HIT_TANGENT_IN;
 		}
@@ -733,7 +795,7 @@ void ScatterOutlineEditor::update_axis_drag(const Vector2 &p_mouse, bool p_fine)
 	if (!dragging || drag_axis < 0) return;
 	drag_axis_metres += (p_mouse - drag_start_mouse).dot(drag_axis_dir) / std::max(1e-4f, drag_axis_px_per_m) * (p_fine ? 0.1f : 1.f);
 	drag_start_mouse = p_mouse; // accumulated, so Shift mid-drag does not jump
-	const Vector3 w = drag_axis_origin + AXIS_DIR[drag_axis % 3] * drag_axis_metres;
+	const Vector3 w = drag_axis_origin + drag_axes[drag_axis % 3] * drag_axis_metres;
 	if (drag_axis / 3 == 0) {
 		update_drag(w); // the point (Follow terrain: it stays on the ground; Follow curve: at its height)
 	} else {
@@ -747,7 +809,9 @@ void ScatterOutlineEditor::apply_tangent_knob() {
 	if (!p || !dragging || drag_index < 0 || drag_index >= (int)drag_start_world.size() || drag_before.size() < 5) return;
 	const int i = drag_index;
 	const Transform3D inv = p->get_global_transform().affine_inverse();
-	const Vector3 local = inv.basis.xform(drag_knob - drag_start_world[i]);
+	const bool flat = !keeps_heights(); // following the terrain: the ground's slope doesn't belong in the handles
+	Vector3 local = inv.basis.xform(drag_knob - drag_start_world[i]);
+	if (flat) local.y = 0.f;
 	Array data = drag_before.duplicate();
 	PackedVector3Array in = data[1], out = data[2];
 	PackedInt32Array modes = data[4];
@@ -757,6 +821,7 @@ void ScatterOutlineEditor::apply_tangent_knob() {
 	const bool is_out = drag_kind == HIT_TANGENT_OUT;
 	Vector3 other = is_out ? in[i] : out[i];
 	if (mode == TerrainPath::HANDLE_ALIGNED && local.length() > 1e-5f) {
+		if (flat) other.y = 0.f;
 		float ol = other.length();
 		if (ol < 1e-4f) ol = local.length();
 		other = -local.normalized() * ol; // in line, own length
@@ -1723,15 +1788,17 @@ int32_t ScatterOutlineEditor::gui_input(Camera3D *p_camera, const Ref<InputEvent
 		redraw();
 		return STOP;
 	}
-	if (k == HIT_AXIS) { // drag along one world axis: the point (X, Z) or one of its handles (X, Y, Z)
+	if (k == HIT_AXIS) { // drag along one axis: the point (X, Z) or one of its handles (X, Y, Z)
 		const int code = picked_axis;
 		Vector2 b, t;
 		Vector3 o;
 		float ppm = 1.f;
 		if (!axis_arrow(p_camera, code, b, t, &o, &ppm)) return STOP;
 		const int target = code / 3;
+		const Vector3 axes[3] = { axis_dir(0), axis_dir(1), axis_dir(2) };
 		begin_drag(target == 0 ? HIT_POINT : (target == 2 ? HIT_TANGENT_OUT : HIT_TANGENT_IN), idx, o);
 		if (!dragging) return STOP;
+		std::copy(axes, axes + 3, drag_axes);
 		drag_axis = code;
 		drag_axis_dir = (t - b).normalized();
 		drag_axis_px_per_m = ppm;
@@ -1742,21 +1809,23 @@ int32_t ScatterOutlineEditor::gui_input(Camera3D *p_camera, const Ref<InputEvent
 		redraw();
 		return STOP;
 	}
-	if (k == HIT_PLANE) { // drag on two world axes: the point (X-Z) or one of its handles
+	if (k == HIT_PLANE) { // drag on two axes: the point (X-Z) or one of its handles
 		const int code = picked_axis;
 		PackedVector2Array q;
 		Vector3 o;
 		if (!plane_quad(p_camera, code, q, &o)) return STOP;
 		const int target = code / 3;
+		const Vector3 axes[3] = { axis_dir(0), axis_dir(1), axis_dir(2) };
 		begin_drag(target == 0 ? HIT_POINT : (target == 2 ? HIT_TANGENT_OUT : HIT_TANGENT_IN), idx, o);
 		if (!dragging) return STOP;
-		const Vector3 n = AXIS_DIR[code % 3];
+		const Vector3 n = axes[code % 3];
 		const Vector3 ro = p_camera->project_ray_origin(mp), rd = p_camera->project_ray_normal(mp);
 		const float dn = rd.dot(n);
 		if (std::fabs(dn) < 1e-4f) {
 			end_drag(false);
 			return STOP;
 		}
+		std::copy(axes, axes + 3, drag_axes);
 		drag_plane = code;
 		drag_plane_last = ro + rd * ((o - ro).dot(n) / dn); // where the square was grabbed
 		drag_plane_move = Vector3();
@@ -1984,13 +2053,13 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 				}
 				p_overlay->draw_line(ps, ts, Color(0, 0, 0, 0.6f), 3.5f, true);
 				p_overlay->draw_line(ps, ts, Color(1.f, 0.85f, 0.2f, 0.9f), 1.5f, true);
-				const float r = hot ? 7.f : 5.f;
+				const float r = (hot ? 7.f : 5.f) * handle_scale(p_camera, tw);
 				PackedVector2Array d;
 				d.push_back(ts + Vector2(0, -r));
 				d.push_back(ts + Vector2(r, 0));
 				d.push_back(ts + Vector2(0, r));
 				d.push_back(ts + Vector2(-r, 0));
-				p_overlay->draw_colored_polygon(d, hot ? Color(1, 1, 1) : Color(1.f, 0.85f, 0.2f));
+				fill_handle(p_overlay, d, hot ? Color(1, 1, 1) : Color(1.f, 0.85f, 0.2f));
 			}
 		}
 	}
@@ -2000,7 +2069,7 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 		Vector2 s;
 		if (!to_screen(p_camera, xf.xform(c->get_point_position(i)), s)) continue;
 		const bool hot = (hover_kind == HIT_POINT && hover_index == i) || (dragging && drag_kind == HIT_POINT && drag_index == i);
-		const float r = hot ? HANDLE_PX + 2.f : HANDLE_PX;
+		const float r = (hot ? HANDLE_PX + 2.f : HANDLE_PX) * handle_scale(p_camera, xf.xform(c->get_point_position(i)));
 		const Color fill = (i == selected) ? Color(1.f, 0.85f, 0.2f) : (hot ? Color(1, 1, 1) : base);
 		if (point_is_smooth(i)) {
 			p_overlay->draw_circle(s, r + 1.5f, Color(0, 0, 0, 0.7f), true, -1.f, true);
@@ -2098,12 +2167,13 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 	// D3: height knob of the selected path point (drag up / down) and its height
 	Vector2 knob;
 	if (height_knob_screen(p_camera, knob)) {
-		const Vector2 ps = knob + Vector2(0.f, HEIGHT_KNOB_PX);
+		const float k = handle_scale(p_camera, xf.xform(c->get_point_position(selected)));
+		const Vector2 ps = knob + Vector2(0.f, HEIGHT_KNOB_PX * k);
 		const bool hot = hover_kind == HIT_HEIGHT || (dragging && drag_kind == HIT_HEIGHT);
 		const Color kc = hot ? Color(1, 1, 1) : AXIS_COL[1]; // the point's Y axis
-		p_overlay->draw_line(ps - Vector2(0.f, HANDLE_PX), knob, Color(0, 0, 0, 0.6f), 3.5f, true);
-		p_overlay->draw_line(ps - Vector2(0.f, HANDLE_PX), knob, kc, 1.5f, true);
-		const float r = hot ? 8.f : 6.5f;
+		p_overlay->draw_line(ps - Vector2(0.f, HANDLE_PX * k), knob, Color(0, 0, 0, 0.6f), 3.5f, true);
+		p_overlay->draw_line(ps - Vector2(0.f, HANDLE_PX * k), knob, kc, 1.5f, true);
+		const float r = (hot ? 8.f : 6.5f) * k;
 		for (int dir = -1; dir <= 1; dir += 2) { // two arrow heads: up and down
 			PackedVector2Array tri;
 			tri.push_back(knob + Vector2(0.f, dir * (r + 2.f)));
@@ -2111,7 +2181,7 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 			tri.push_back(knob + Vector2(r, dir * 1.f));
 			PackedVector2Array ol = tri;
 			ol.push_back(tri[0]);
-			p_overlay->draw_colored_polygon(tri, kc);
+			fill_handle(p_overlay, tri, kc);
 			p_overlay->draw_polyline(ol, Color(0, 0, 0, 0.7f), 1.f, true);
 		}
 		if (const TerrainPath *pth = Object::cast_to<TerrainPath>(v); pth && pth->get_carve()) { // which side is left (Banks in Path tools)
@@ -2133,7 +2203,7 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 			const Color wc = whot ? Color(1, 1, 1) : Color(0.45f, 0.95f, 1.f);
 			p_overlay->draw_line(ps, ks, Color(0, 0, 0, 0.6f), 3.5f, true);
 			p_overlay->draw_line(ps, ks, wc, 1.5f, true);
-			const float wr = whot ? 7.f : 5.5f;
+			const float wr = (whot ? 7.f : 5.5f) * k;
 			p_overlay->draw_circle(ks, wr + 1.5f, Color(0, 0, 0, 0.7f), true, -1.f, true);
 			p_overlay->draw_circle(ks, wr, wc, true, -1.f, true);
 			float off, wid;
@@ -2161,7 +2231,7 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 		if (!plane_quad(p_camera, code, q)) continue;
 		const bool hot = (hover_kind == HIT_PLANE && hover_axis == code) || (dragging && drag_plane == code);
 		const Color ac = AXIS_COL[code % 3];
-		p_overlay->draw_colored_polygon(q, hot ? Color(1, 1, 1, 0.75f) : Color(ac.r, ac.g, ac.b, 0.45f));
+		fill_handle(p_overlay, q, hot ? Color(1, 1, 1, 0.75f) : Color(ac.r, ac.g, ac.b, 0.45f));
 		PackedVector2Array ol = q;
 		ol.push_back(q[0]);
 		p_overlay->draw_polyline(ol, hot ? Color(1, 1, 1) : Color(ac.r, ac.g, ac.b, 0.95f), 1.5f, true);
@@ -2176,13 +2246,15 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 	// that axis only
 	for (int code = 0; code < 9; code++) {
 		Vector2 b, t;
-		if (!axis_arrow(p_camera, code, b, t)) continue;
+		Vector3 at;
+		if (!axis_arrow(p_camera, code, b, t, &at)) continue;
+		const float k = handle_scale(p_camera, at);
 		const int axis = code % 3;
 		const bool hot = (hover_kind == HIT_AXIS && hover_axis == code) || (dragging && drag_axis == code);
 		const Color col = hot ? Color(1, 1, 1) : AXIS_COL[axis];
 		const Vector2 d = (t - b).normalized(), nrm(-d.y, d.x);
-		const Vector2 from = b + d * (code < 3 ? HANDLE_PX + 3.f : 6.f);
-		const float ah = hot ? 9.f : 7.5f;
+		const Vector2 from = b + d * (code < 3 ? HANDLE_PX + 3.f : 6.f) * k;
+		const float ah = (hot ? 9.f : 7.5f) * k;
 		p_overlay->draw_line(from, t - d * ah, Color(0, 0, 0, 0.6f), 4.f, true);
 		p_overlay->draw_line(from, t - d * ah, col, 2.f, true);
 		PackedVector2Array tri;
@@ -2191,7 +2263,7 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 		tri.push_back(t - d * ah * 1.6f - nrm * ah * 0.7f);
 		PackedVector2Array ol = tri;
 		ol.push_back(tri[0]);
-		p_overlay->draw_colored_polygon(tri, col);
+		fill_handle(p_overlay, tri, col);
 		p_overlay->draw_polyline(ol, Color(0, 0, 0, 0.7f), 1.f, true);
 		static const char *names[] = { "X", "Y", "Z" };
 		if (hot) {
@@ -2242,7 +2314,7 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 			diamond.push_back(s + Vector2(-r, 0));
 			PackedVector2Array outline = diamond;
 			outline.push_back(diamond[0]);
-			p_overlay->draw_colored_polygon(diamond, radius_hot ? Color(1, 1, 1) : base);
+			fill_handle(p_overlay, diamond, radius_hot ? Color(1, 1, 1) : base);
 			p_overlay->draw_polyline(outline, Color(0, 0, 0, 0.7f), 1.5f, true);
 		}
 	}
@@ -2284,7 +2356,7 @@ void ScatterOutlineEditor::draw(Control *p_overlay, Camera3D *p_camera, bool p_h
 			Vector2 s;
 			if (!to_screen(p_camera, xf.xform(c->get_point_position(i)), s)) continue;
 			const bool hot = extrude_index == i || (extrude_index < 0 && hover_kind == HIT_POINT && hover_index == i);
-			p_overlay->draw_circle(s, HANDLE_PX + 6.f, green, false, hot ? 3.f : 1.5f, true);
+			p_overlay->draw_circle(s, HANDLE_PX * handle_scale(p_camera, xf.xform(c->get_point_position(i))) + 6.f, green, false, hot ? 3.f : 1.5f, true);
 			if (hot && !extrude_branch) text(s + Vector2(16.f, -12.f), is_end_point(i) ? "drag: extend the path" : "drag: new branch", HORIZONTAL_ALIGNMENT_LEFT, -1.f, green);
 		}
 		text(Vector2(12.f, 64.f + (float)fsize), "Extrude: drag an end point to extend the path, any other point to pull out a branch.", HORIZONTAL_ALIGNMENT_LEFT, -1.f, green);

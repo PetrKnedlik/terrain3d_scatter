@@ -873,7 +873,7 @@ std::vector<float> TerrainPath::widths_along(int p_count) const {
 	return w;
 }
 
-bool TerrainPath::point_frame(int p_index, Vector3 &r_world, Vector2 &r_normal, float &r_width) const {
+bool TerrainPath::point_dir(int p_index, Vector2 &r_normal, float *r_offset) const {
 	Ref<Curve3D> c = get_curve();
 	if (c.is_null() || p_index < 0 || p_index >= c->get_point_count() || c->get_point_count() < 2) return false;
 	const Transform3D xf = is_inside_tree() ? get_global_transform() : get_transform();
@@ -888,7 +888,16 @@ bool TerrainPath::point_frame(int p_index, Vector3 &r_world, Vector2 &r_normal, 
 	if (dir.length() < 1e-6f) return false;
 	dir = dir.normalized();
 	r_normal = Vector2(-dir.y, dir.x);
-	r_world = xf.xform(c->get_point_position(p_index));
+	if (r_offset) *r_offset = d;
+	return true;
+}
+
+bool TerrainPath::point_frame(int p_index, Vector3 &r_world, Vector2 &r_normal, float &r_width) const {
+	float d;
+	if (!point_dir(p_index, r_normal, &d)) return false;
+	const Ref<Curve3D> c = get_curve();
+	const float len = (float)c->get_baked_length();
+	r_world = (is_inside_tree() ? get_global_transform() : get_transform()).xform(c->get_point_position(p_index));
 	// the same sampling as the carve, so the knob sits exactly on the drawn edge
 	const int n = std::max(2, std::min(20000, (int)std::ceil(len) + 1));
 	std::vector<float> w = base_widths_along(n);
@@ -1356,7 +1365,7 @@ void TerrainPath::update_waterfalls() {
 				const int64_t k = ((int64_t)x << 32) ^ (int64_t)(uint32_t)z;
 				auto it = cache->find(k);
 				if (it != cache->end()) return it->second;
-				const float h = ts->get_terrain_height(Vector3(x * vs, 0.f, z * vs));
+				const float h = ts->get_vertex_height(x, z, vs);
 				(*cache)[k] = h;
 				return h;
 			};
@@ -2213,7 +2222,7 @@ void TerrainPath::build_surface_mesh() {
 		for (int k = 0; k < 4; k++) {
 			const int vx = (int)gx + (k & 1), vz = (int)gz + (k >> 1);
 			const auto it = ground.try_emplace(((uint64_t)(uint32_t)vx << 32) | (uint32_t)vz, 0.f);
-			if (it.second) it.first->second = ts->get_terrain_height(Vector3((float)vx * ground_step, 0.f, (float)vz * ground_step));
+			if (it.second) it.first->second = ts->get_vertex_height(vx, vz, ground_step);
 			c[k] = it.first->second;
 		}
 		float h = (c[0] + (c[1] - c[0]) * fx) + ((c[2] + (c[3] - c[2]) * fx) - (c[0] + (c[1] - c[0]) * fx)) * fz;
@@ -3298,7 +3307,7 @@ bool TerrainPath::start_simulation() {
 		const int64_t key = ((int64_t)p_x << 32) ^ (uint32_t)p_z;
 		auto it = vtx.find(key);
 		if (it != vtx.end()) return it->second;
-		const float h = ts->get_terrain_height(Vector3(p_x * vs, 0.f, p_z * vs));
+		const float h = ts->get_vertex_height(p_x, p_z, vs);
 		vtx[key] = h;
 		return h;
 	};
@@ -3437,11 +3446,12 @@ bool TerrainPath::start_simulation() {
 			sc::RiverSim &F = pt->S;
 			// the ground between the terrain's vertices (a height is the nearest vertex's: steps, on this finer grid)
 			const int tw = (int)std::ceil((F.nx - 1) * F.cell / vs) + 2, td = (int)std::ceil((F.nz - 1) * F.cell / vs) + 2;
-			const float tx0 = std::floor(F.ox / vs + 1e-3f) * vs, tz0 = std::floor(F.oz / vs + 1e-3f) * vs;
+			const int ix0 = (int)std::floor(F.ox / vs + 1e-3f), iz0 = (int)std::floor(F.oz / vs + 1e-3f);
+			const float tx0 = ix0 * vs, tz0 = iz0 * vs;
 			std::vector<float> th((size_t)tw * td);
 			for (int i = 0; i < tw * td; i++) {
 				const float wx = tx0 + (i % tw) * vs, wz = tz0 + (i / tw) * vs;
-				const float h = ts->get_terrain_height(Vector3(wx, 0.f, wz));
+				const float h = ts->get_vertex_height(ix0 + i % tw, iz0 + i / tw, vs);
 				th[i] = std::isfinite(h) ? h + (disp2 ? disp2->at(wx, wz) : 0.f) : NAN;
 			}
 			for (int i = 0; i < F.nx * F.nz; i++) {
@@ -3802,6 +3812,23 @@ void TerrainPath::apply_sim_result(const SimJob &p_job, int p_index) {
 }
 
 // ------------------------------------------------------------------ P6: reverse
+// A copy with its ends swapped: other paths can share the original.
+static Ref<Curve> mirrored_curve(const Ref<Curve> &p_curve) {
+	if (p_curve.is_null() || p_curve->get_point_count() == 0) return p_curve;
+	Array data; // Curve's own storage: position, left and right tangent, left and right mode of each point
+	for (int i = p_curve->get_point_count() - 1; i >= 0; i--) {
+		const Vector2 p = p_curve->get_point_position(i);
+		data.push_back(Vector2(p_curve->get_min_domain() + p_curve->get_max_domain() - p.x, p.y));
+		data.push_back(-p_curve->get_point_right_tangent(i));
+		data.push_back(-p_curve->get_point_left_tangent(i));
+		data.push_back((int)p_curve->get_point_right_mode(i));
+		data.push_back((int)p_curve->get_point_left_mode(i));
+	}
+	const Ref<Curve> out = p_curve->duplicate();
+	out->set("_data", data);
+	return out;
+}
+
 void TerrainPath::reverse_path() {
 	const Array before = get_curve_data();
 	if (before.size() < 3) return;
@@ -3819,6 +3846,15 @@ void TerrainPath::reverse_path() {
 	after.push_back(ro);
 	for (int e = 3; e < before.size(); e++) { // widths, handle types, depths, pins: reversed with their points
 		const Variant v = before[e];
+		if (e == CURVE_DATA_STRETCHES) {
+			const PackedInt32Array a = v;
+			std::vector<int> pairs;
+			for (int i = 0; i < a.size(); i++) pairs.push_back(a[i]);
+			PackedInt32Array b;
+			for (const int q : sc::reverse_point_pairs(pairs, n)) b.push_back(q);
+			after.push_back(b);
+			continue;
+		}
 		if (v.get_type() == Variant::PACKED_FLOAT32_ARRAY) {
 			const PackedFloat32Array a = v;
 			PackedFloat32Array b;
@@ -3838,13 +3874,18 @@ void TerrainPath::reverse_path() {
 		after[w] = after[w + 1];
 		after[w + 1] = left;
 	}
+	const Ref<Curve> old_widths = width_curve;
+	const Ref<Curve> new_widths = mirrored_curve(old_widths);
 	set_curve_data(after);
+	set_width_curve(new_widths);
 	ScatterEditorPlugin *pl = ScatterEditorPlugin::get_singleton();
 	EditorUndoRedoManager *ur = pl ? pl->get_undo_redo_manager() : nullptr;
 	if (ur) {
 		ur->create_action("Reverse path", UndoRedo::MERGE_DISABLE, this);
 		ur->add_do_method(this, "set_curve_data", get_curve_data());
+		ur->add_do_method(this, "set_width_curve", new_widths);
 		ur->add_undo_method(this, "set_curve_data", before);
+		ur->add_undo_method(this, "set_width_curve", old_widths);
 		ur->commit_action(false);
 	}
 }
@@ -3862,7 +3903,7 @@ void TerrainPath::compute_bank_report() {
 	if (n < 2) return;
 	const std::vector<float> ws = widths_along(n);
 	const bool simulated = uses_simulated_levels() && sim_levels.size() == n;
-	auto H = [&](float x, float z) { return ts->get_terrain_height(Vector3(x, 0.f, z)); };
+	auto H = [&](float x, float z) { return ts->get_drawn_height(Vector3(x, 0.f, z)); };
 	const float reach_extra = widest_shoulder() + std::min(10.f, get_slope_reach()) + 2.f;
 	const std::vector<float> dd_bank = bed_offsets_along(n); // P8 + plunge pools
 	bank.resize(n);

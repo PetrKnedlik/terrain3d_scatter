@@ -989,6 +989,7 @@ public:
 	void queue_crossed_meshes(TerrainPath *p_path, const AABB &p_area, bool p_all);
 	// World-space terrain height at p_global's X/Z, or NAN when unknown (no terrain, no region, hole).
 	float get_terrain_height(const Vector3 &p_global) const;
+	float get_vertex_height(int64_t p_x, int64_t p_z, double p_spacing) const;
 	// The ground as it is drawn, blended between its vertices (get_terrain_height: the vertex at one corner of the square).
 	float get_drawn_height(const Vector3 &p_global) const;
 	// P7: the terrain height without this node's own changes (its carves, mounds), bilinear like Terrain3D's. NaN off it.

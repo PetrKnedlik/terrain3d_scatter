@@ -173,6 +173,9 @@ private:
 	// plane drag (a two-axis square): its code (-1 = none), where the mouse ray met the plane last, the move so far
 	int drag_plane = -1;
 	Vector3 drag_plane_last, drag_plane_move;
+	Vector3 drag_axes[3]; // axis_dir when the axis or plane drag started
+	mutable uint64_t local_button_id = 0;
+	mutable bool local_button_missing = false;
 
 	String message; // shown in the viewport hint for a few seconds (e.g. "needs at least 3 points")
 	float message_timer = 0.f;
@@ -193,6 +196,8 @@ private:
 	bool tangent_world(int p_index, bool p_out, Vector3 &r_world) const;
 	// D3: a path whose points keep their own heights (height_mode Follow curve)
 	bool keeps_heights() const;
+	bool local_space() const;
+	Vector3 axis_dir(int p_axis) const;
 	// D3: screen position of the height knob of the selected path point
 	bool height_knob_screen(Camera3D *p_camera, Vector2 &r_screen) const;
 	// D3: world position of the width knob (on the right edge at the selected path point)

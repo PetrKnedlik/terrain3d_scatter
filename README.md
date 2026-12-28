@@ -540,7 +540,7 @@ points (what a click does), **Close** (a loop), the selected point's handle type
 | Delete a point | Select it, then Delete or Backspace (mouse over the 3D view; a path keeps at least 2) |
 | Bend | Drag a yellow handle; Shift+drag tilts it, Ctrl+drag puts it on the ground |
 | Point height | Drag the green arrow knob above the point, or Alt+wheel (Shift: 1 m steps) |
-| Move along one axis (paths) | Drag an axis arrow: X (red) and Z (blue) on the selected point, X / Y (green) / Z on each of its handles. Shift: fine |
+| Move along one axis (paths) | Drag an axis arrow: X (red) and Z (blue) on the selected point, X / Y (green) / Z on each of its handles. With Use Local Space (T) on, Z runs along the path and X across it. Shift: fine |
 | Point width | Drag the round knob on the edge, or Ctrl+wheel (Shift: 1 m steps) |
 
 The **Path tools** at the top of the path's inspector (collapsed at first: click the header; a volume has **Outline tools** there) are grouped as follows:
@@ -591,7 +591,8 @@ Per point, **Step** in the Path tools panel picks:
   rapid or chute.
 
 **Direction:** chevrons along the centre line show the direction of travel or flow; rivers label their spring and
-mouth. **Reverse** flips the path with its per-point data.
+mouth. **Reverse** flips the path with its per-point data and `width_curve`. Settings that name a side or a direction
+(sides of `path_meshes`, filters by side or direction, start and end shifts) follow the new direction.
 
 ### TerrainRoad
 
@@ -888,6 +889,9 @@ up: call `clear_all()` first.
 
 ## Upgrading from earlier builds
 
+- **0.10.0-fork, path heights:** a `TerrainPath` with `height_mode` Follow curve, and its **Path Height** meshes, now sit
+  at the points' height minus `surface_offset`, as documented: 0.5 m lower with the default offset. Press **Scatter
+  all** once in scenes that have one, or parts redone later meet the old ones in a step. A `TerrainRoad` doesn't change.
 - **0.9.0, data files:** paint areas' strokes and path meshes move from the scene into files in the data folder, and
   the files already there move into subfolders, the next time each scene is saved (see [Data files](#data-files)).
   Keep them with the project. Don't open such scenes in 0.8.0 or older.

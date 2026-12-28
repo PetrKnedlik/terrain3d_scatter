@@ -308,6 +308,32 @@ inline void smooth_heights(std::vector<float> &r_y, int p_window) {
 	r_y.swap(out);
 }
 
+// The height of a path at each centre line sample, whose points sit p_offset above it: the line's own (p_own), or the
+// ground's. p_ground(i) is the ground at sample i, NaN where there is none: the last known one goes on, or the line's own.
+template <typename F>
+inline std::vector<float> path_heights(const std::vector<float> &p_line, float p_offset, bool p_own, F &&p_ground) {
+	std::vector<float> out(p_line.size());
+	float last = NAN;
+	for (size_t i = 0; i < p_line.size(); i++) {
+		if (!p_own) {
+			const float g = p_ground(i);
+			if (std::isfinite(g)) last = g;
+		}
+		out[i] = std::isfinite(last) ? last : p_line[i] - p_offset;
+	}
+	return out;
+}
+
+inline std::vector<int> reverse_point_pairs(std::vector<int> p_pairs, int p_points) {
+	auto mirror = [&](int q) { return p_points + 1 - std::min(p_points, std::max(1, q)); };
+	for (size_t i = 0; i + 1 < p_pairs.size(); i += 2) {
+		const int from = p_pairs[i];
+		p_pairs[i] = mirror(p_pairs[i + 1]);
+		p_pairs[i + 1] = mirror(from);
+	}
+	return p_pairs;
+}
+
 // Something done to the heights along a closed line (the last sample is the first) as if it went on and on: p_do gets
 // them, and p_ground with them, with p_pad more samples at both ends.
 template <typename F>

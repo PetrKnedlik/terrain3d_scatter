@@ -5458,6 +5458,22 @@ int main() {
 		CHECK(worst < 1e-5f && a[0] == a[100], "closed path: no step at its seam, wherever that is");
 	}
 
+	{ // path heights
+		const std::vector<float> line = { 10.f, 11.f, 12.f, 13.f }, ground = { NAN, 3.f, NAN, 5.f };
+		const auto g = [&](size_t i) { return ground[i]; };
+		const auto hole = [](size_t) { return NAN; };
+		CHECK(path_heights(line, 0.5f, true, g) == std::vector<float>({ 9.5f, 10.5f, 11.5f, 12.5f }), "path heights: its own are its points' minus the offset");
+		CHECK(path_heights(line, 0.5f, false, g) == std::vector<float>({ 9.5f, 3.f, 3.f, 5.f }), "path heights: the ground's, going on over a hole");
+		CHECK(path_heights(line, 0.5f, false, hole) == path_heights(line, 0.5f, true, g), "path heights: no ground at all is the same as its own");
+	}
+
+	{ // reversed paths
+		const std::vector<int> a = { 2, 3, 5, 6 }, b = { 1, 2, 3, 5 }, wrap = { 7, 2 };
+		CHECK(reverse_point_pairs(a, 8) == std::vector<int>({ 6, 7, 3, 4 }) && reverse_point_pairs(b, 5) == std::vector<int>({ 4, 5, 1, 3 }), "reversed path: point ranges stay on their stretch, in order");
+		CHECK(reverse_point_pairs(reverse_point_pairs(a, 8), 8) == a && reverse_point_pairs(reverse_point_pairs(b, 5), 5) == b, "reversed path: twice is as it was");
+		CHECK(reverse_point_pairs(wrap, 8) == wrap, "reversed path: a range over the seam stays over it");
+	}
+
 	{ // lakes
 		std::vector<float> ox, oz;
 		for (int i = 0; i < 64; i++) {

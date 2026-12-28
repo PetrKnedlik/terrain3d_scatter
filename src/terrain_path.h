@@ -554,6 +554,8 @@ private:
 	void apply_curl(PackedVector3Array &r_cl, std::vector<float> &r_w, std::vector<float> *r_shift = nullptr) const;
 	float curl_reach() const; // the farthest a bank can move, m
 public:
+	// Unit normal in XZ at curve point p_index (as point_frame, without the widths), and its metres along the curve.
+	bool point_dir(int p_index, Vector2 &r_normal, float *r_offset = nullptr) const;
 	// Full width at curve point p_index, and where it sits: world position, unit normal in XZ (to the right edge side).
 	bool point_frame(int p_index, Vector3 &r_world, Vector2 &r_normal, float &r_width) const;
 
