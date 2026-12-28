@@ -590,6 +590,26 @@ Per point, **Step** in the Path tools panel picks:
 **Direction:** chevrons along the centre line show the direction of travel or flow; rivers label their spring and
 mouth. **Reverse** flips the path with its per-point data.
 
+### TerrainRoad
+
+`TerrainRoad` is a `TerrainPath` for roads and footpaths: always a road with a road mesh, and an inspector with only the
+settings a road needs. Add it as a child of the `TerrainScatter` node and edit it like any path.
+
+| Group | Settings |
+|---|---|
+| (top) | **Enabled** |
+| Shape | **Width** (of the road and its mesh; each point can add to it); **Flat Margin** (metres beyond the width the ground is kept flat); **Blend Distance** (metres from there back into your terrain; up to three times as wide, 20 m at most, where the height difference is large); **Dent Depth** (how far the middle is sunk; 0 = flat) |
+| Height | **Follow** (*Terrain*: the smoothed ground; *Points*: the heights of the road's own points); **Smoothing** (metres) |
+| Mesh | **Material**; **Texture Length** (metres per repeat along the road); **Height Above Ground**; **Max Tilt** (degrees the mesh may lean sideways; 0 = level); **Cast Shadows**; **Rebuild Mesh** |
+
+Its points and lines lie on the road, not above it. Most settings are `TerrainPath` settings under plainer names
+(`road_blend_distance` is `shoulder_width`); scenes store the original ones. The other `TerrainPath` settings are hidden.
+
+**Converting:** select a `TerrainPath` with `path_mode` Road and press **Convert to TerrainRoad** in its inspector (one
+undo step). Its curve, settings, children and name are kept, but `bank_angle`, `steep_narrowing`, `bed_shape`,
+`mesh_spacing`, `mesh_cross_segments` and `mesh_extra_width` go to fixed values. The Output panel lists what was reset
+and which hidden settings are still in use (curling, edge textures, ...). Rivers stay `TerrainPath`.
+
 ### Paint and scattering
 
 - `center_textures` and `shoulder_textures` paint the path; `center_falloff`, `edge_noise`, `edge_noise_scale`,

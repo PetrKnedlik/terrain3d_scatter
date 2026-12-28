@@ -108,7 +108,7 @@ void TerrainArea::place_at_camera() {
 
 float TerrainArea::draped_height(float p_x, float p_z, float p_fallback) const {
 	TerrainScatter *ts = is_inside_tree() ? get_scatter() : nullptr;
-	const float h = ts ? ts->get_terrain_height(Vector3(p_x, 0.f, p_z)) : NAN;
+	const float h = ts ? ts->get_drawn_height(Vector3(p_x, 0.f, p_z)) : NAN;
 	return std::isfinite(h) ? h + surface_offset : p_fallback;
 }
 
@@ -450,7 +450,7 @@ bool TerrainArea::drape_on_terrain() {
 	bool all_ok = true;
 	for (int i = 0; i < c->get_point_count(); i++) {
 		const Vector3 g = xf.xform(c->get_point_position(i));
-		const float h = ts->get_terrain_height(g);
+		const float h = ts->get_drawn_height(g);
 		if (std::isnan(h)) {
 			all_ok = false;
 			continue;

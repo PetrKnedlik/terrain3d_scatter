@@ -1190,6 +1190,7 @@ inline void hash_path(Hasher &r, const PathDef &d) {
 	r.vec(d.bank);
 	r.f(d.bank_slope);
 	r.f(d.slope_reach);
+	if (d.keep_bed) r.word(0x6b626564ull);
 	if (!d.banks.empty()) { // points with their own bank angle or shoulder: only then in the key
 		r.word(0x62616e6b73ull);
 		r.vec(d.banks); // plain floats

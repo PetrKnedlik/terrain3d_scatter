@@ -32,6 +32,7 @@
 #include <godot_cpp/classes/style_box_flat.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
 #include "terrain_path.h"
+#include "terrain_road.h"
 #include "legacy_nodes.h"
 #include "terrain_area.h"
 #include "terrain_scatter.h"
@@ -1032,8 +1033,9 @@ void ScatterEditorPlugin::refresh_outline_toolbar() {
 	smooth_button->set_visible(!path); // paths: the handle type below does this and more
 	{ // P4
 		TerrainPath *sp = path ? Object::cast_to<TerrainPath>(outline->get_volume()) : nullptr;
-		simulate_button->set_visible(sp != nullptr);
-		sim_label->set_visible(sp != nullptr);
+		const bool sim = sp && !Object::cast_to<TerrainRoad>(sp);
+		simulate_button->set_visible(sim);
+		sim_label->set_visible(sim);
 		reverse_button->set_visible(sp != nullptr);
 		branch_button->set_visible(sp && sp->get_path_mode() == 1);
 		// P6: bank check
@@ -1084,7 +1086,7 @@ void ScatterEditorPlugin::refresh_outline_toolbar() {
 				fix_message = String();
 			}
 		}
-		if (sp) {
+		if (sim) {
 			simulate_button->set_text(sp->is_simulating() ? "Cancel simulation" : (sp->has_simulation() ? "Simulate again" : "Simulate river"));
 			const String st = sp->is_simulating() ? String() : sp->get_sim_status(); // running: the panel in the 3D view and the toolbar show it
 			sim_label->set_visible(!st.is_empty());

@@ -702,7 +702,7 @@ void ScatterOutlineEditor::set_point_height(int p_index, float p_world_y, const 
 	const int old = p->get_height_mode();
 	if (old != 1) {
 		p->set_height_mode(1);
-		set_message("height_mode is now Follow curve: the path uses its points' own heights (Ctrl+Z undoes both).");
+		set_message("The height now follows the points, not the terrain (Ctrl+Z undoes both).");
 	}
 	p->set_curve_data(after);
 	commit_heights(p_name, before, after, old, p_merge);
@@ -1057,7 +1057,7 @@ bool ScatterOutlineEditor::get_selected_height(float &r_height, float &r_ground)
 	const Vector3 w = v->get_global_transform().xform(c->get_point_position(selected));
 	r_height = w.y - v->get_surface_offset();
 	TerrainScatter *ts = v->get_scatter();
-	r_ground = ts ? ts->get_terrain_height(w) : NAN;
+	r_ground = ts ? ts->get_drawn_height(w) : NAN;
 	return true;
 }
 
@@ -1748,7 +1748,7 @@ int32_t ScatterOutlineEditor::gui_input(Camera3D *p_camera, const Ref<InputEvent
 		drag_old_height_mode = pth->get_height_mode();
 		if (drag_old_height_mode != 1) {
 			pth->set_height_mode(1); // the points' own heights from now on (undone with the drag)
-			set_message("height_mode is now Follow curve: the path uses its points' own heights (Ctrl+Z undoes both).");
+			set_message("The height now follows the points, not the terrain (Ctrl+Z undoes both).");
 		}
 		redraw();
 		return STOP;

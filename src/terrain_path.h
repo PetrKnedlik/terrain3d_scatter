@@ -76,6 +76,7 @@ protected:
 class TerrainPath : public TerrainArea {
 	GDCLASS(TerrainPath, TerrainArea);
 	friend class RiverSound;
+	friend class TerrainRoad;
 
 private:
 	int path_mode = 0; // 0 Road, 1 River, 2 Custom
@@ -163,6 +164,9 @@ private:
 	float water_level = 1.f; // water: above the river bed (the carved centre)
 	float mesh_extra_width = 0.3f; // road: beyond the flat width; water: under the banks
 	float mesh_spacing = 1.f; // metres along the path between rows
+	// TerrainRoad's own settings (< 0: not a TerrainRoad)
+	float road_flat_margin = -1.f; // m beyond the width the ground is kept flat
+	float road_max_tilt = -1.f; // degrees the mesh may lean sideways
 	int mesh_cross_segments = 6;
 	float uv_scale = 4.f; // metres along the path per texture repeat
 	bool mesh_cast_shadows = true;
@@ -399,6 +403,7 @@ protected:
 	static void _bind_methods();
 	void _validate_property(PropertyInfo &p_property) const;
 	void _notification(int p_what);
+	virtual TerrainPath *new_branch_node() const { return memnew(TerrainPath); } // a branch is the same kind of node
 
 public:
 	// P2: how a point's two handles behave
@@ -416,7 +421,7 @@ public:
 #define SP_PROP(T, N) \
 	void set_##N(T v) { N = v; notify_changed(); update_gizmos(); } \
 	T get_##N() const { return N; }
-	void set_path_mode(int v);
+	virtual void set_path_mode(int v);
 	int get_path_mode() const { return path_mode; }
 	// A path that ends where it starts (a wall round a yard, a ring road). Not for rivers and water: they run downhill.
 	void set_closed_loop(bool v);
@@ -446,6 +451,7 @@ public:
 	void set_bank_angle(float v) { bank_angle = v; notify_changed(); update_gizmos(); }
 	float get_bank_angle() const { return bank_angle; }
 	float use_bank_angle() const { return bank_angle; }
+	bool is_plain_road() const { return road_flat_margin >= 0.f; } // a TerrainRoad
 	void set_steep_narrowing(float v) { steep_narrowing = v; notify_changed(); update_gizmos(); }
 	float get_steep_narrowing() const { return steep_narrowing; }
 	float use_steep_narrowing() const { return steep_narrowing; }
@@ -552,7 +558,7 @@ public:
 	bool point_frame(int p_index, Vector3 &r_world, Vector2 &r_normal, float &r_width) const;
 
 	// E1 surface mesh
-	void set_mesh_type(int v);
+	virtual void set_mesh_type(int v);
 	int get_mesh_type() const { return mesh_type; }
 	void set_mesh_material(const Ref<Material> &v);
 	Ref<Material> get_mesh_material() const { return mesh_material; }
@@ -562,7 +568,7 @@ public:
 	SP_MESH_PROP(float, mesh_offset)
 	void set_water_level(float v); // also moves the wet bank line (bank_wetness)
 	float get_water_level() const { return water_level; }
-	void set_mesh_extra_width(float v);
+	virtual void set_mesh_extra_width(float v);
 	float get_mesh_extra_width() const { return mesh_extra_width; }
 	// Road mesh: how far beyond the path's width its ground is kept flat, so the shoulder never cuts through the mesh.
 	float road_flat_reach() const;
@@ -707,7 +713,7 @@ public:
 
 	// P4 river simulation: runs on a worker thread; the mesh is replaced when it finishes. False (with a warning) when
 	// it can't start. Sets mesh_type to Water surface if it isn't.
-	bool start_simulation();
+	virtual bool start_simulation();
 	// P6: a quick surface mesh while the path is being dragged (the carve follows later); not for simulated water.
 	void preview_surface_mesh();
 	// Meshes bent along the path, built from the terrain as it is now; nothing is done when nothing changed. TerrainScatter
@@ -863,6 +869,9 @@ public:
 	// Fixed-level water: the highest water_level that stays 10 cm below the banks everywhere (NaN when no report).
 	float suggest_water_level() const;
 	bool uses_simulated_levels() const { return sim_active && !sim_stale && sim_levels.size() > 0; }
+	bool can_convert_to_road() const; // (terrain_road.cpp)
+	void convert_to_road();
+	Callable get_btn_convert_to_road() const { return Callable(const_cast<TerrainPath *>(this), "convert_to_road"); }
 	Callable get_btn_rebuild_mesh() const { return Callable(const_cast<TerrainPath *>(this), "rebuild_surface_mesh"); }
 
 	Array get_curve_data() const override;

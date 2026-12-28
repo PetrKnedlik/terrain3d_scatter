@@ -1204,6 +1204,39 @@ int main() {
 		printf("      river: centre %.2f, near the edge %.2f, shoulder %.2f, beyond %.2f (terrain at 5 m)\n", mid, bank, sh1, out);
 		CHECK(std::fabs(mid - (2.f - 1.5f - 5.f)) < 1e-4f && bank > mid && bank < -2.9f && sh1 > bank && sh1 < 0.f && out == 0.f,
 				"D3 carve: channel at centre height minus depth, bowl-shaped banks, shoulder blends back, untouched beyond");
+		{ // a road mesh's row: levelled, or leaning as far as allowed, with its dent as it was
+			const float at[5] = { 1.f, 0.5f, 0.f, -0.5f, -1.f }, dent[5] = { 0.f, -0.075f, -0.1f, -0.075f, 0.f };
+			bool ok = true;
+			for (float most : { 0.f, 0.1f, 1.f }) {
+				float y[5];
+				for (int i = 0; i < 5; i++) y[i] = 3.f + dent[i] + 0.4f * at[i];
+				limit_tilt(y, at, 5, most);
+				for (int i = 0; i < 5; i++) ok = ok && std::fabs(y[i] - (3.f + dent[i] + std::min(most, 0.4f) * at[i])) < 1e-4f;
+			}
+			CHECK(ok, "road mesh: sideways tilt limited, the dent kept");
+		}
+		{ // a road 1 m below its ground, 1 m blend: the blend widens to at most 3 m, and the dent stays as it was
+			PathField r0, r1;
+			PathDef road = line(0.f, 50.f, 200.f, 50.f, 2.f, 1.f, 1.f);
+			road.flat = 0.5f;
+			r0.paths.push_back(road);
+			road.bank_slope = std::tan(25.f * 0.017453293f);
+			road.slope_reach = 2.f;
+			road.keep_bed = true;
+			r1.paths.push_back(road);
+			r0.build();
+			r1.build();
+			auto steepest = [&](PathField &f) {
+				float s = 0.f;
+				for (float d = 1.5f; d <= 5.f; d += 0.05f) s = std::max(s, std::fabs(f.carve(100.f, 50.f + d + 0.05f, 3.f, tmp) - f.carve(100.f, 50.f + d, 3.f, tmp)) / 0.05f);
+				return s;
+			};
+			bool dent = true;
+			for (float d = 0.f; d <= 1.5f; d += 0.1f) dent = dent && std::fabs(r0.carve(100.f, 50.f + d, 3.f, tmp) - r1.carve(100.f, 50.f + d, 3.f, tmp)) < 1e-4f;
+			const float s0 = steepest(r0), s1 = steepest(r1);
+			printf("      road side: steepest %.2f, eased %.2f\n", s0, s1);
+			CHECK(dent && s1 < 0.6f * s0 && r1.carve(100.f, 50.f + 4.6f, 3.f, tmp) == 0.f, "road: a big step blends over a wider strip, within its limit, the dent kept");
+		}
 		{ // a road mesh's edges: the ground stays flat 1.7 m beyond the path's edge, then the same shoulder starts
 			PathField r0, r1;
 			PathDef road = line(0.f, 50.f, 200.f, 50.f, 2.f, 3.f, 2.f);

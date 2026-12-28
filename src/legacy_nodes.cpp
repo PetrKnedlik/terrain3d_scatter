@@ -6,6 +6,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "scatter_editor_plugin.h"
+#include "terrain_road.h"
 
 namespace legacy_nodes {
 const char *new_name(const Object *p_node) {
@@ -18,6 +19,7 @@ const char *new_name(const Object *p_node) {
 static Node *make_new(const Node *p_old) {
 	if (Object::cast_to<ScatterVolume>(p_old)) return memnew(TerrainArea);
 	if (Object::cast_to<ScatterPath>(p_old)) return memnew(TerrainPath);
+	if (Object::cast_to<TerrainPath>(p_old)) return memnew(TerrainRoad); // (not an old name: Convert to TerrainRoad)
 	if (Object::cast_to<ScatterCollider>(p_old)) return memnew(TerrainCollider);
 	return nullptr;
 }
@@ -45,9 +47,20 @@ int convert(const std::vector<Node *> &p_nodes) {
 			if (!(usage & PROPERTY_USAGE_STORAGE) || name == StringName("owner") || name == StringName("scene_file_path")) continue;
 			now->set(name, old->get(name)); // script too, so a scripted node keeps its script
 		}
+		if (TerrainRoad *road = Object::cast_to<TerrainRoad>(now)) road->take_over(Object::cast_to<TerrainPath>(old));
 		const TypedArray<StringName> groups = old->get_groups();
 		for (int i = 0; i < groups.size(); i++)
-			if (!String(groups[i]).begins_with("_") && String(groups[i]) != group) now->add_to_group(groups[i], true);
+			if (!String(groups[i]).begins_with("_") && String(groups[i]) != group && String(groups[i]) != sc_groups::volumes) now->add_to_group(groups[i], true);
+		// Its own saved signal connections: replace_by moves only the ones that lead to it.
+		const TypedArray<Dictionary> signals = old->get_signal_list();
+		for (int i = 0; i < signals.size(); i++) {
+			const StringName sig = Dictionary(signals[i])["name"];
+			const TypedArray<Dictionary> cons = old->get_signal_connection_list(sig);
+			for (int k = 0; k < cons.size(); k++) {
+				const Dictionary c = cons[k];
+				if ((int64_t)c["flags"] & Object::CONNECT_PERSIST) now->connect(sig, c["callable"], (int64_t)c["flags"]);
+			}
+		}
 		const StringName name = old->get_name();
 		ur->add_do_method(old, "replace_by", now, false);
 		ur->add_do_method(now, "set_name", name);

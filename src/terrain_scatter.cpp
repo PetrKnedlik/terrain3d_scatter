@@ -163,6 +163,14 @@ float TerrainScatter::get_terrain_height(const Vector3 &p_global) const {
 	return (float)(double)v;
 }
 
+float TerrainScatter::get_drawn_height(const Vector3 &p_global) const {
+	Object *d = get_data(get_terrain());
+	if (!d) return NAN;
+	const Variant v = d->call("get_surface_height", p_global);
+	const float h = v.get_type() == Variant::FLOAT ? (float)(double)v : NAN;
+	return std::isfinite(h) ? h : get_terrain_height(p_global); // at a hole or the terrain's edge
+}
+
 float TerrainScatter::get_base_height(const Vector3 &p_global) {
 	const float h = get_terrain_height(p_global);
 	if (!std::isfinite(h)) return h;
@@ -2177,6 +2185,7 @@ bool build_path_def(const TerrainPath *p_path, const sc::TerrainView *p_terrain,
 		r_def.bank_slope = std::tan(std::min(89.f, p_path->use_bank_angle()) * 0.017453293f);
 		r_def.slope_reach = p_path->path_slope_reach();
 	}
+	r_def.keep_bed = p_path->is_plain_road();
 	Ref<Curve> bc = p_path->get_bank_curve();
 	if (bc.is_valid() && bc->get_point_count() > 0) {
 		const float a = bc->get_min_domain(), b = bc->get_max_domain();

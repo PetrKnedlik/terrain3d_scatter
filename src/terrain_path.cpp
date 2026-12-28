@@ -170,6 +170,7 @@ float TerrainPath::get_bounds_margin() const {
 // mesh's edge can have a corner a square's diagonal further out, which must not be on the shoulder yet.
 float TerrainPath::road_flat_reach() const {
 	if (mesh_type != 1 || path_mode == 1 || !carve) return 0.f;
+	if (road_flat_margin >= 0.f) return road_flat_margin;
 	TerrainScatter *ts = is_inside_tree() ? get_scatter() : nullptr;
 	Object *t = ts ? ts->get_terrain_object() : nullptr;
 	return std::max(0.f, mesh_extra_width) + 1.42f * (t ? std::max(0.01f, (float)(double)t->call("get_vertex_spacing")) : 1.f);
@@ -265,6 +266,7 @@ bool TerrainPath::banks_along(int p_count, std::vector<sc::PathBanks> &r_out) co
 
 float TerrainPath::path_slope_reach() const {
 	if (use_bank_angle() <= 0.f) return 0.f;
+	if (is_plain_road()) return std::min(2.f * std::max(0.f, shoulder_width), std::max(0.f, 20.f - shoulder_width)); // at most three times the blend and 20 m, so a hillside isn't dug away
 	// enough for the deepest cut the path allows (max_cut + depth) plus a margin, at the bank angle; at most 40 m
 	const float t = std::tan(std::min(89.f, use_bank_angle()) * 0.017453293f);
 	float deepest = 0.f; // P8
@@ -2618,6 +2620,15 @@ void TerrainPath::build_surface_mesh() {
 				at[(size_t)i * row + j] = p;
 				road_y[(size_t)i * row + j] = H(p.x, p.y, cl[i].y - get_surface_offset()) + mesh_offset;
 			}
+		const bool level = road_max_tilt >= 0.f;
+		if (level) {
+			const float most = std::tan((float)Math::deg_to_rad(road_max_tilt));
+			std::vector<float> across(row);
+			for (int i = 0; i < n; i++) {
+				for (int j = 0; j <= segs; j++) across[j] = el[i] + (-er[i] - el[i]) * (float)j / (float)segs;
+				sc::limit_tilt(&road_y[(size_t)i * row], across.data(), row, most);
+			}
+		}
 		// over a bump between its vertices the road is raised, so no ground shows through it
 		std::vector<float> raise(at.size(), 0.f);
 		const float least = 0.5f * std::max(0.f, mesh_offset);
@@ -2639,6 +2650,8 @@ void TerrainPath::build_surface_mesh() {
 					}
 				for (size_t k : v) raise[k] = std::max(raise[k], need);
 			}
+		if (level) // whole rows: raising single vertices would tilt it again
+			for (int i = 0; i < n; i++) std::fill_n(raise.begin() + (size_t)i * row, row, *std::max_element(raise.begin() + (size_t)i * row, raise.begin() + (size_t)(i + 1) * row));
 		for (size_t k = 0; k < raise.size(); k++) road_y[k] += raise[k];
 		if (loop) // the seam's two rows are one
 			for (int j = 0; j <= segs; j++) road_y[j] = road_y[(size_t)(n - 1) * row + j] = std::max(road_y[j], road_y[(size_t)(n - 1) * row + j]);
@@ -2910,7 +2923,7 @@ float TerrainPath::branch_width() const {
 }
 
 TerrainPath *TerrainPath::make_branch(const PackedVector3Array &p_points) const {
-	TerrainPath *b = memnew(TerrainPath);
+	TerrainPath *b = new_branch_node();
 	b->set_name("Branch");
 	if (path_mode == 1) {
 		b->set_path_mode(1);
@@ -4729,6 +4742,7 @@ void TerrainPath::_validate_property(PropertyInfo &p_property) const {
 		p_property.usage = PROPERTY_USAGE_NONE;
 		return;
 	}
+	if (n == StringName("convert_to_road_now") && !can_convert_to_road()) p_property.usage = PROPERTY_USAGE_NONE;
 	if (n == StringName("closed_loop") && !can_loop()) p_property.usage = PROPERTY_USAGE_STORAGE;
 	if (n == StringName("smoothing_length") || n == StringName("downhill")) {
 		if (height_mode != 0) p_property.usage = PROPERTY_USAGE_STORAGE;
@@ -4787,6 +4801,9 @@ void TerrainPath::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_path_mode", "value"), &TerrainPath::set_path_mode);
 	ClassDB::bind_method(D_METHOD("get_path_mode"), &TerrainPath::get_path_mode);
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "path_mode", PROPERTY_HINT_ENUM, "Road,River,Custom"), "set_path_mode", "get_path_mode");
+	ClassDB::bind_method(D_METHOD("convert_to_road"), &TerrainPath::convert_to_road);
+	ClassDB::bind_method(D_METHOD("get_btn_convert_to_road"), &TerrainPath::get_btn_convert_to_road);
+	ADD_PROPERTY(PropertyInfo(Variant::CALLABLE, "convert_to_road_now", PROPERTY_HINT_TOOL_BUTTON, "Convert to TerrainRoad,Reload", PROPERTY_USAGE_EDITOR), "", "get_btn_convert_to_road");
 	SP_BIND(closed_loop, Variant::BOOL)
 	ADD_GROUP("Cross-section", "");
 	SP_BIND_RANGE(width, Variant::FLOAT, "0.1,200,0.1,or_greater,suffix:m")

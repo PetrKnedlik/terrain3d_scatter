@@ -16,6 +16,7 @@
 #include "scatter_status.h"
 #include "scatter_resources.h"
 #include "terrain_path.h"
+#include "terrain_road.h"
 #include "river_sound_marker.h"
 #include "legacy_nodes.h"
 #include "terrain_area.h"
@@ -70,6 +71,7 @@ void initialize_terrain3d_scatter_module(ModuleInitializationLevel p_level) {
 	GDREGISTER_CLASS(ScatterPathZone);
 	GDREGISTER_CLASS(ScatterPathMeshData);
 	GDREGISTER_CLASS(TerrainPath);
+	GDREGISTER_CLASS(TerrainRoad);
 	GDREGISTER_CLASS(RiverSoundMarker);
 	GDREGISTER_CLASS(TerrainScatter);
 	GDREGISTER_CLASS(TerrainCollider);

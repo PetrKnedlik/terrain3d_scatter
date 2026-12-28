@@ -132,10 +132,11 @@ void ScatterGizmoPlugin::_redraw(const Ref<EditorNode3DGizmo> &p_gizmo) {
 		if (TerrainPath *pth = Object::cast_to<TerrainPath>(v)) { // D3: centre line and both edges, open
 			const Transform3D inv = v->get_global_transform().affine_inverse();
 			PackedVector3Array lines;
+			const Vector3 lift(0.f, std::max(0.f, 0.1f - v->get_surface_offset()), 0.f); // a TerrainRoad's lines lie on the ground: just clear of it and the mesh
 			auto add_open = [&](const PackedVector3Array &w) {
 				for (int i = 0; i + 1 < w.size(); i++) {
-					lines.push_back(inv.xform(w[i]));
-					lines.push_back(inv.xform(w[i + 1]));
+					lines.push_back(inv.xform(w[i] + lift));
+					lines.push_back(inv.xform(w[i + 1] + lift));
 				}
 			};
 			add_open(v->get_draped_outline(1.f, 1500));

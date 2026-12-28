@@ -9,6 +9,7 @@ reloadable = false
 TerrainScatter = "res://addons/terrain3d_scatter/icons/terrain_scatter.svg"
 TerrainArea = "res://addons/terrain3d_scatter/icons/terrain_area.svg"
 TerrainPath = "res://addons/terrain3d_scatter/icons/terrain_path.svg"
+TerrainRoad = "res://addons/terrain3d_scatter/icons/terrain_road.svg"
 TerrainCollider = "res://addons/terrain3d_scatter/icons/terrain_collider.svg"
 RiverSoundMarker = "res://addons/terrain3d_scatter/icons/river_sound_marker.svg"
 
