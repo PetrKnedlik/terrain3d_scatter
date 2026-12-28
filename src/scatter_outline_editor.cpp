@@ -71,6 +71,7 @@ void ScatterOutlineEditor::set_volume(TerrainArea *p_volume) {
 	if (dragging) end_drag(true);
 	cancel_extrude();
 	volume_id = id;
+	click_mode = CLICK_SELECT;
 	hover_kind = HIT_NONE;
 	hover_index = -1;
 	selected = -1;
@@ -1025,6 +1026,23 @@ void ScatterOutlineEditor::smooth_all() {
 	redraw();
 }
 
+void ScatterOutlineEditor::set_path_closed(bool p_closed) {
+	TerrainPath *p = Object::cast_to<TerrainPath>(get_volume());
+	EditorUndoRedoManager *ur = plugin ? plugin->get_undo_redo_manager() : nullptr;
+	if (!p || !ur || p->get_closed_loop() == p_closed) return;
+	if (p_closed && (p->get_curve().is_null() || p->get_curve()->get_point_count() < 3)) {
+		set_message("A closed path needs at least 3 points.");
+		return;
+	}
+	const Array before = p->get_curve_data();
+	ur->create_action(p_closed ? "Close path" : "Open path", UndoRedo::MERGE_DISABLE, p);
+	ur->add_do_method(p, "set_closed_loop", p_closed);
+	ur->add_undo_method(p, "set_closed_loop", !p_closed);
+	ur->add_undo_method(p, "set_curve_data", before);
+	ur->commit_action();
+	redraw();
+}
+
 void ScatterOutlineEditor::set_point_width_offset(int p_index, float p_offset, UndoRedo::MergeMode p_merge) {
 	TerrainPath *p = Object::cast_to<TerrainPath>(get_volume());
 	if (!p || !std::isfinite(p_offset)) return;
@@ -1677,6 +1695,16 @@ int32_t ScatterOutlineEditor::gui_input(Camera3D *p_camera, const Ref<InputEvent
 		Vector3 hit;
 		if (!ray_hit(p_camera, mp, hit)) return PASS;
 		insert_point(hit);
+		return STOP;
+	}
+	if (v->is_path() && click_mode == CLICK_DELETE) { // a miss does nothing: it must not select another node
+		const int at = pick_point(p_camera, mp);
+		if (at >= 0) delete_point(at);
+		return STOP;
+	}
+	if (v->is_path() && click_mode == CLICK_ADD && k == HIT_NONE) {
+		Vector3 hit;
+		if (ray_hit(p_camera, mp, hit)) insert_point(hit);
 		return STOP;
 	}
 	if (k == HIT_POINT && mb->is_double_click()) {

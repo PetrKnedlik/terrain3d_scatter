@@ -244,6 +244,7 @@ void ScatterEditorPlugin::_enter_tree() {
 	gizmo_plugin = Ref<EditorNode3DGizmoPlugin>(memnew(ScatterGizmoPlugin));
 	add_node_3d_gizmo_plugin(gizmo_plugin);
 
+	create_path_bar();
 	toolbar->hide(); // shown by _make_visible when a TerrainScatter or TerrainArea is selected
 	add_control_to_container(CONTAINER_SPATIAL_EDITOR_BOTTOM, toolbar);
 	set_process(true);
@@ -261,6 +262,11 @@ void ScatterEditorPlugin::_exit_tree() {
 		remove_control_from_container(CONTAINER_SPATIAL_EDITOR_MENU, outlines_button);
 		outlines_button->queue_free();
 		outlines_button = nullptr;
+	}
+	if (path_bar) {
+		remove_control_from_container(CONTAINER_SPATIAL_EDITOR_MENU, path_bar);
+		path_bar->queue_free();
+		path_bar = nullptr;
 	}
 	if (inspector_plugin.is_valid()) {
 		remove_inspector_plugin(inspector_plugin);
@@ -1012,7 +1018,81 @@ void ScatterEditorPlugin::on_outline_collapse_pressed() {
 	refresh_outline_toolbar();
 }
 
+void ScatterEditorPlugin::create_path_bar() {
+	path_bar = memnew(HBoxContainer);
+	EditorInterface *ei = EditorInterface::get_singleton();
+	Control *base = ei ? ei->get_base_control() : nullptr;
+	auto button = [&](const char *p_icon, const char *p_text, const char *p_tooltip, bool p_toggle) {
+		Button *b = memnew(Button);
+		b->set_theme_type_variation("FlatButton");
+		b->set_toggle_mode(p_toggle);
+		b->set_focus_mode(Control::FOCUS_NONE);
+		if (base && base->has_theme_icon(p_icon, "EditorIcons")) b->set_button_icon(base->get_theme_icon(p_icon, "EditorIcons"));
+		else b->set_text(p_text);
+		b->set_tooltip_text(p_tooltip);
+		path_bar->add_child(b);
+		return b;
+	};
+	static const char *modes[3][3] = {
+		{ "CurveEdit", "Select", "Select and move points and their handles.\nIn every mode: Shift+click adds a point, Delete removes the selected one, Alt+drag on an end point extends the path." },
+		{ "CurveCreate", "Add", "Add points: click on the ground.\nNear the path: splits it there. Past an end: extends it." },
+		{ "CurveDelete", "Delete", "Delete points: click a point." },
+	};
+	for (int i = 0; i < 3; i++) {
+		path_mode_button[i] = button(modes[i][0], modes[i][1], modes[i][2], true);
+		path_mode_button[i]->connect("pressed", callable_mp(this, &ScatterEditorPlugin::on_path_mode_pressed).bind(i));
+	}
+	path_close_button = button("CurveClose", "Close", "Join the last point to the first (a loop).", true);
+	path_close_button->connect("toggled", callable_mp(this, &ScatterEditorPlugin::on_path_close_toggled));
+	path_handle_mode = memnew(OptionButton);
+	path_handle_mode->add_item("Auto", 0);
+	path_handle_mode->add_item("Aligned", 1);
+	path_handle_mode->add_item("Free", 2);
+	path_handle_mode->add_item("Sharp", 3);
+	path_handle_mode->set_focus_mode(Control::FOCUS_NONE);
+	path_handle_mode->set_tooltip_text("Handles of the selected point.\nAuto: smooth, follows the neighbouring points.\nAligned: both sides stay in line, each keeps its length.\nFree: each side on its own.\nSharp: no handles, a corner.");
+	path_handle_mode->connect("item_selected", callable_mp(this, &ScatterEditorPlugin::on_path_handle_mode_selected));
+	path_bar->add_child(path_handle_mode);
+	path_smooth_button = button("", "Smooth all", "Give every point Auto handles: a smooth curve through all points.", false);
+	path_smooth_button->connect("pressed", callable_mp(this, &ScatterEditorPlugin::on_smooth_all_pressed));
+	path_bar->hide();
+	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, path_bar);
+}
+
+void ScatterEditorPlugin::refresh_path_bar() {
+	if (!path_bar) return;
+	const TerrainPath *p = outline && edited_volume_id != 0 ? Object::cast_to<TerrainPath>(outline->get_volume()) : nullptr;
+	path_bar->set_visible(p != nullptr);
+	if (!p) return;
+	const bool on = outline->is_enabled(); // Edit outline
+	for (int i = 0; i < 3; i++) {
+		path_mode_button[i]->set_pressed_no_signal(outline->get_click_mode() == i);
+		path_mode_button[i]->set_disabled(!on);
+	}
+	path_close_button->set_visible(p->can_loop());
+	path_close_button->set_pressed_no_signal(p->get_closed_loop());
+	const int hm = on ? outline->get_selected_handle_mode() : -1;
+	path_handle_mode->set_disabled(hm < 0);
+	if (hm >= 0 && path_handle_mode->get_selected_id() != hm) path_handle_mode->select(path_handle_mode->get_item_index(hm));
+}
+
+void ScatterEditorPlugin::on_path_mode_pressed(int p_mode) {
+	if (outline) outline->set_click_mode((ScatterOutlineEditor::ClickMode)p_mode);
+	refresh_path_bar();
+}
+
+void ScatterEditorPlugin::on_path_close_toggled(bool p_on) {
+	if (outline) outline->set_path_closed(p_on);
+	refresh_path_bar();
+}
+
+void ScatterEditorPlugin::on_path_handle_mode_selected(int p_index) {
+	if (outline) outline->set_selected_handle_mode(path_handle_mode->get_item_id(p_index));
+	refresh_outline_toolbar();
+}
+
 void ScatterEditorPlugin::refresh_outline_toolbar() {
+	refresh_path_bar();
 	if (!outline_panel_id || !UtilityFunctions::instance_from_id((int64_t)outline_panel_id)) return; // freed by the inspector
 	const bool has_volume = edited_volume_id != 0 && edited_volume_id == outline_panel_volume_id && outline && outline->get_volume();
 	outline_panel->set_visible(has_volume);
@@ -1326,6 +1406,7 @@ void ScatterEditorPlugin::_process(double p_delta) {
 	if (status_timer > 0.f) return;
 	status_timer = 0.1f; // fast enough for a smooth progress bar, slow enough to cost nothing
 	refresh_toolbar(false);
+	refresh_path_bar(); // undo and the inspector change the path too
 	warnings_timer -= 0.1f;
 	if (warnings_timer <= 0.f) {
 		warnings_timer = 0.5f;

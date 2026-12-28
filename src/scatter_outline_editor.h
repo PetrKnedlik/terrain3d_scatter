@@ -52,6 +52,11 @@ public:
 	TerrainArea *get_volume() const;
 	void set_enabled(bool p_enabled);
 	bool is_enabled() const { return enabled; }
+	// What a plain left click does on a path (the path toolbar's buttons); back to select for every other node.
+	enum ClickMode { CLICK_SELECT, CLICK_ADD, CLICK_DELETE };
+	void set_click_mode(ClickMode p_mode) { click_mode = p_mode; }
+	ClickMode get_click_mode() const { return click_mode; }
+	void set_path_closed(bool p_closed);
 
 	// Returns an EditorPlugin::AfterGUIInput value.
 	int32_t gui_input(Camera3D *p_camera, const Ref<InputEvent> &p_event);
@@ -110,6 +115,7 @@ private:
 	ScatterEditorPlugin *plugin = nullptr;
 	uint64_t volume_id = 0; // never a raw pointer: the node can be freed while selected
 	bool enabled = true;
+	ClickMode click_mode = CLICK_SELECT;
 
 	HitKind hover_kind = HIT_NONE;
 	int hover_index = -1;

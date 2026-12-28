@@ -529,6 +529,9 @@ Set `width`, `shoulder_width`, and optionally `bank_curve` (cross-section) and `
 
 ### Editing a path
 
+While a path is selected, its toolbar is in the 3D view's menu bar, like a Path3D's: **Select**, **Add** and **Delete**
+points (what a click does), **Close** (a loop), the selected point's handle type, and **Smooth all**.
+
 | Action | How |
 |---|---|
 | Move a point / the whole path | Drag the point / the centre |
