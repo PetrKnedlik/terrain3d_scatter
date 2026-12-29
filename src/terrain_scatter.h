@@ -254,6 +254,7 @@ private:
 		PaintCells paint_before, paint_after; // D2
 		PaintCells color_before, color_after; // E1
 		bool stream_cleared_before = false, stream_cleared_after = false; // S1: Clear all hides streamed layers too
+		std::set<std::pair<int, int>> partial; // its cells where this node also had something the run left as it was
 		int64_t instances = 0; // instances held in the before-images (memory estimate)
 	};
 	struct Recorder {
@@ -265,9 +266,15 @@ private:
 		PaintCells paint_before; // D2
 		PaintCells color_before; // E1
 		bool stream_cleared_before = false; // S1
+		std::set<std::pair<int, int>> live; // cells of live updates that joined the run
 		int64_t instances = 0;
 	};
 	Recorder recorder;
+	void stop_run(); // drops everything queued or running; the recording stays open
+	void queue_live_cell(int cx, int cz, bool p_rules_only = false);
+	static std::set<std::pair<int, int>> snapshot_cells(const UndoSnapshot &p_snap, int p_cells_per_region);
+	std::set<std::pair<int, int>> partly_held_cells(const UndoSnapshot &p_snap, const std::set<std::pair<int, int>> &p_cells, int p_cells_per_region);
+	void restore_snapshot(Object *p_terrain, Object *p_data, const UndoSnapshot &p_snap, bool p_use_after);
 	std::map<int64_t, UndoSnapshot> undo_store;
 	int64_t next_undo_id = 1;
 	int64_t undo_store_instances = 0;

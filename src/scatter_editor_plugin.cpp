@@ -1119,7 +1119,7 @@ void ScatterEditorPlugin::refresh_outline_toolbar() {
 		reverse_button->set_visible(sp != nullptr);
 		branch_button->set_visible(sp && sp->get_path_mode() == 1);
 		// P6: bank check
-		const bool check = sp && sp->has_bank_report();
+		const bool check = sp && sp->has_bank_report() && sp->get_curve().is_valid();
 		bank_label->set_visible(check);
 		widen_button->set_visible(false);
 		fix_spills_button->set_visible(false);

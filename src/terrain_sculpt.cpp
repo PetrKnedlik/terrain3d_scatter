@@ -879,7 +879,7 @@ void TerrainScatter::sculpt_live_end(TerrainArea *p_area, bool p_keep, uint64_t 
 	finish_heights(terrain, sculpt_live_regions);
 	sculpt_live_regions.clear();
 	if (!p_keep) { // taken back whatever auto_update says: the terrain must not keep a stroke that does not exist
-		for (const auto &c : sculpt_live_cells) queue_cell(c.first, c.second);
+		for (const auto &c : sculpt_live_cells) queue_live_cell(c.first, c.second);
 	}
 	mark_cells_dirty(sculpt_live_cells, "a sculpt stroke ended"); // a dropped stroke is taken back, a kept one gets its paths and layers
 	if (p_area) {

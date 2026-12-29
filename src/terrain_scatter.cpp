@@ -1193,7 +1193,7 @@ void TerrainScatter::leave_preview() {
 	if (preview_cells.empty()) return;
 	begin_run_if_idle(pending.empty() && !batch, run_start_usec, run_instances);
 	restarted_cells += drop_stale_batch_cells(preview_cells); // A1.5: a running preview batch is redone at full density anyway
-	for (const auto &c : preview_cells) queue_cell(c.first, c.second);
+	for (const auto &c : preview_cells) queue_live_cell(c.first, c.second);
 	if (debug_log) UtilityFunctions::print("TerrainScatter: settled, re-scattering ", (int64_t)preview_cells.size(), " preview cell(s) at full density.");
 	preview_cells.clear();
 }
@@ -3023,6 +3023,11 @@ void TerrainScatter::queue_cell(int cx, int cz, bool p_rules_only) {
 	}
 }
 
+void TerrainScatter::queue_live_cell(int cx, int cz, bool p_rules_only) {
+	if (recorder.active) recorder.live.insert({ cx, cz });
+	queue_cell(cx, cz, p_rules_only);
+}
+
 void TerrainScatter::queue_rect(float x0, float z0, float x1, float z1) {
 	Object *terrain = get_terrain();
 	if (!terrain) return;
@@ -3035,7 +3040,7 @@ void TerrainScatter::queue_rect(float x0, float z0, float x1, float z1) {
 	}
 	begin_run_if_idle(pending.empty() && !batch, run_start_usec, run_instances);
 	for (int cz = cz0; cz <= cz1; cz++)
-		for (int cx = cx0; cx <= cx1; cx++) queue_cell(cx, cz);
+		for (int cx = cx0; cx <= cx1; cx++) queue_live_cell(cx, cz);
 }
 
 void TerrainScatter::scatter_all() { scatter_all_impl(false); }
@@ -3250,7 +3255,6 @@ void TerrainScatter::clear_all() {
 		// B6: keep a before-image of every cell that is about to be emptied, so Ctrl+Z brings it back
 		load_record();
 		begin_recording("Clear all");
-		recorder.stream_cleared_before = stream_cleared;
 		Object *data = get_data(terrain);
 		if (data && recorder.active) {
 			Array locs = data->call("get_region_locations");
@@ -4032,14 +4036,14 @@ void TerrainScatter::_process(double p_delta) {
 			begin_run_if_idle(pending.empty() && !batch, run_start_usec, run_instances);
 			if (dragging) enter_preview();
 			for (const auto &c : nearest_first(dirty)) { // S2: nearest to the camera first
-				queue_cell(c.first, c.second);
+				queue_live_cell(c.first, c.second);
 				if (dragging) preview_cells.insert(c);
 			}
 			dirty.clear();
 			if (!rule_cells.empty()) {
 				// a rules-only cell in the running batch is not dropped: it writes the old words and the new job follows
 				const std::set<std::pair<int, int>> rc(rule_cells.begin(), rule_cells.end());
-				for (const auto &c : nearest_first(rc)) queue_cell(c.first, c.second, true);
+				for (const auto &c : nearest_first(rc)) queue_live_cell(c.first, c.second, true);
 			}
 			if (!dragging && use_preview) leave_preview(); // not dragging any more: these cells (and old previews) get full density
 			if (debug_log && dragging) UtilityFunctions::print("TerrainScatter: dragging, generating at ", preview_density, " density.");
@@ -4118,10 +4122,7 @@ void TerrainScatter::_process(double p_delta) {
 	if (recorder.active || allow_overwrite) end_run_cleanup("");
 }
 
-// A2: stops everything queued or running. A batch that is generating is waited for (it cannot be interrupted mid-cell),
-// then its results are thrown away; cells already written to the terrain are kept and flushed so the view matches the data.
-void TerrainScatter::cancel_run() {
-	const bool was_busy = is_busy() || !dirty.empty() || !rule_dirty.empty();
+void TerrainScatter::stop_run() {
 	wait_for_batch();
 	last_batch_snap.reset(); // S2
 	flush_touched(get_terrain());
@@ -4129,13 +4130,21 @@ void TerrainScatter::cancel_run() {
 	pending.clear();
 	pending_set.clear();
 	pending_rules_only.clear();
+	queue_serial++;
+	reset_progress();
+}
+
+// A2: stops everything queued or running. A batch that is generating is waited for (it cannot be interrupted mid-cell),
+// then its results are thrown away; cells already written to the terrain are kept and flushed so the view matches the data.
+void TerrainScatter::cancel_run() {
+	const bool was_busy = is_busy() || !dirty.empty() || !rule_dirty.empty();
+	stop_run();
 	dirty.clear();
 	rule_dirty.clear();
 	for (auto &kv : volume_records) kv.second.ground = true; // what was cancelled may still have to be taken back
 	preview_cells.clear();
 	use_preview = false;
 	change_streak = 0;
-	reset_progress();
 	last_skipped_foreign_cells = skipped_foreign_cells;
 	skipped_foreign_cells = 0;
 	restarted_cells = 0;
@@ -4344,6 +4353,10 @@ void TerrainScatter::begin_recording(const String &p_title) {
 	recorder = Recorder();
 	recorder.active = true;
 	recorder.title = p_title;
+	recorder.stream_cleared_before = stream_cleared;
+	recorder.live = pending_set;
+	if (batch)
+		for (size_t i = batch->applied; i < batch->cells.size(); i++) recorder.live.insert({ batch->cells[i].x, batch->cells[i].y });
 }
 
 void TerrainScatter::note_before(const sc::CellKey &p_key, const Variant &p_before, int p_existing_count) {
@@ -4442,6 +4455,8 @@ void TerrainScatter::end_recording(const String &p_suffix) {
 	};
 	keep_paint(r.paint_before, snap.paint_before, snap.paint_after, paint, false);
 	keep_paint(r.color_before, snap.color_before, snap.color_after, color, true);
+	const int rc = (int)(int64_t)terrain->call("get_region_size") / T3D_CELL;
+	snap.partial = partly_held_cells(snap, snapshot_cells(snap, rc), rc);
 	const int64_t id = next_undo_id++;
 	const String title = snap.title;
 	const int64_t n_cells = (int64_t)snap.entries.size();
@@ -4466,6 +4481,27 @@ void TerrainScatter::end_run_cleanup(const String &p_suffix) {
 	}
 }
 
+std::set<std::pair<int, int>> TerrainScatter::snapshot_cells(const UndoSnapshot &p_snap, int p_cells_per_region) {
+	std::set<std::pair<int, int>> out;
+	for (const auto &kv : p_snap.entries) out.insert({ kv.first.rx * p_cells_per_region + kv.first.kx, kv.first.rz * p_cells_per_region + kv.first.kz });
+	for (const auto &kv : p_snap.delta_before) out.insert(kv.first);
+	for (const auto &kv : p_snap.paint_before) out.insert(kv.first);
+	for (const auto &kv : p_snap.color_before) out.insert(kv.first);
+	return out;
+}
+
+std::set<std::pair<int, int>> TerrainScatter::partly_held_cells(const UndoSnapshot &p_snap, const std::set<std::pair<int, int>> &p_cells, int p_cells_per_region) {
+	std::set<std::pair<int, int>> out = sc::partly_held(record, p_snap.entries, p_cells, p_cells_per_region);
+	const sc::DeltaStore &ds = terrain_delta();
+	const sc::PaintStore &ps = terrain_paint(), &cs = terrain_color();
+	for (const auto &c : p_cells) {
+		if ((ds.find(c.first, c.second) && !p_snap.delta_before.count(c)) ||
+				((ps.find(c.first, c.second) || ps.find_rule(c.first, c.second)) && !p_snap.paint_before.count(c)) ||
+				(cs.find(c.first, c.second) && !p_snap.color_before.count(c))) out.insert(c);
+	}
+	return out;
+}
+
 void TerrainScatter::_apply_undo_snapshot(int64_t p_id, bool p_use_after) {
 	if (refuse_writes()) return;
 	auto it = undo_store.find(p_id);
@@ -4480,14 +4516,80 @@ void TerrainScatter::_apply_undo_snapshot(int64_t p_id, bool p_use_after) {
 		return;
 	}
 	load_record();
-	stream_cleared = p_use_after ? it->second.stream_cleared_after : it->second.stream_cleared_before; // S1
+	// A run still going would write over what is put back here. Not cancel_run(): it registers an undo step, which must
+	// not happen while the editor is undoing. A run with a record is taken back, the rest of a live one goes on after.
+	const bool roll_back = recorder.active;
+	std::vector<std::pair<Vector2i, bool>> rest; // cell, rules only
+	if (is_busy() || roll_back) {
+		if (!roll_back) {
+			if (batch)
+				for (size_t i = batch->applied; i < batch->cells.size(); i++)
+					if (!batch->stale[i].load(std::memory_order_relaxed)) rest.push_back({ batch->cells[i], batch->rules_only[i] != 0 });
+			for (const Vector2i &c : pending) rest.push_back({ c, pending_rules_only.count({ c.x, c.y }) > 0 });
+		}
+		stop_run(); // (its flush still records)
+	}
+	if (roll_back) {
+		Recorder r = std::move(recorder);
+		recorder = Recorder();
+		allow_overwrite = false;
+		skipped_foreign_cells = 0;
+		restarted_cells = 0;
+		for (auto &kv : volume_records) kv.second.ground = true;
+		removal_dirty.insert(r.live.begin(), r.live.end()); // their settings are still in force (redone with auto_update off too)
+		if (r.overflow) {
+			UtilityFunctions::push_warning(String("TerrainScatter: '") + r.title + "' was stopped, but it was too large to take back (limit undo_memory_mb = " + String::num_int64(undo_memory_mb) + " MB). Use Scatter all to rebuild.");
+		} else {
+			UndoSnapshot run;
+			run.entries = std::move(r.entries);
+			run.delta_before = std::move(r.delta_before);
+			run.paint_before = std::move(r.paint_before);
+			run.color_before = std::move(r.color_before);
+			run.stream_cleared_before = r.stream_cleared_before;
+			restore_snapshot(terrain, data, run, false);
+		}
+	}
+	// Cells this step puts back whole need no update any more. One it holds in part stays queued: the rest of it may have
+	// been made (or removed) with settings that were undone since.
+	const int rc = (int)(int64_t)terrain->call("get_region_size") / T3D_CELL;
+	std::set<std::pair<int, int>> cells = snapshot_cells(it->second, rc);
+	for (const auto &c : it->second.partial) cells.erase(c);
+	for (const auto &c : partly_held_cells(it->second, cells, rc)) cells.erase(c);
+	restore_snapshot(terrain, data, it->second, p_use_after);
+	for (const auto &c : cells) {
+		dirty.erase(c);
+		rule_dirty.erase(c);
+		removal_dirty.erase(c);
+		preview_cells.erase(c);
+	}
+	flush_touched(terrain);
+	save_record();
+	save_delta();
+	save_paint();
+	save_color();
+	for (TerrainPath *p : find_paths()) { // E1: the meshes follow the restored terrain
+		p->update_surface_mesh();
+		if (p->has_path_meshes()) p->rebuild_path_meshes();
+	}
+	if (!rest.empty()) {
+		begin_run_if_idle(true, run_start_usec, run_instances);
+		for (const auto &c : rest)
+			if (!cells.count({ c.first.x, c.first.y })) queue_cell(c.first.x, c.first.y, c.second);
+	}
+	if (roll_back) emit_signal("scatter_cancelled");
+	request_viewport_redraw();
+	if (debug_log) UtilityFunctions::print("TerrainScatter: ", p_use_after ? "redo" : "undo", " '", it->second.title, "'.");
+}
+
+void TerrainScatter::restore_snapshot(Object *p_terrain, Object *p_data, const UndoSnapshot &p_snap, bool p_use_after) {
+	stream_cleared = p_use_after ? p_snap.stream_cleared_after : p_snap.stream_cleared_before; // S1
 	stream_dirty = true;
 	if (stream_cleared) stream_clear();
-	for (const auto &kv : it->second.entries) {
+	for (const auto &kv : p_snap.entries) {
 		const sc::CellKey &k = kv.first;
 		const Variant &v = p_use_after ? kv.second.after : kv.second.before;
 		const int rec = p_use_after ? kv.second.rec_after : kv.second.rec_before;
-		Ref<Resource> region = data->call("get_region", Vector2i(k.rx, k.rz));
+		Ref<Resource> region = p_data->call("get_region", Vector2i(k.rx, k.rz));
 		if (region.is_null()) continue; // the region was deleted since
 		Dictionary inst = region->call("get_instances");
 		Dictionary md;
@@ -4508,14 +4610,11 @@ void TerrainScatter::_apply_undo_snapshot(int64_t p_id, bool p_use_after) {
 		record.set(k, rec < 0 ? 0 : rec);
 	}
 	// F1: terrain changes back to how they were (the height difference is applied, so sculpting since then is kept)
-	const DeltaCells &dc = p_use_after ? it->second.delta_after : it->second.delta_before;
+	const DeltaCells &dc = p_use_after ? p_snap.delta_after : p_snap.delta_before;
 	if (!dc.empty()) {
 		static const std::vector<float> zeros(sc::DeltaStore::PIXELS, 0.f);
-		const int rs = (int)(int64_t)terrain->call("get_region_size");
-		Recorder held = std::move(recorder); // never record the undo itself
-		recorder = Recorder();
+		const int rs = (int)(int64_t)p_terrain->call("get_region_size");
 		for (const auto &kv : dc) write_delta_cell(kv.first.first, kv.first.second, kv.second.empty() ? zeros.data() : kv.second.data(), rs);
-		recorder = std::move(held);
 	}
 	// D2: control words and the paint record back as they were
 	auto put_back = [&](const PaintCells &pcs, sc::PaintStore &r_store, bool &r_dirty, bool p_color) {
@@ -4528,25 +4627,14 @@ void TerrainScatter::_apply_undo_snapshot(int64_t p_id, bool p_use_after) {
 			if (kv.second.had_rule) r_store.rule_cells[kv.first] = kv.second.rule; // texture overrides
 			else r_store.rule_cells.erase(kv.first);
 		}
-		write_control_cells(terrain, px, p_color);
+		write_control_cells(p_terrain, px, p_color);
 		r_dirty = true;
 	};
 	load_paint();
 	load_color();
-	put_back(p_use_after ? it->second.paint_after : it->second.paint_before, paint, paint_dirty, false);
-	put_back(p_use_after ? it->second.color_after : it->second.color_before, color, color_dirty, true);
+	put_back(p_use_after ? p_snap.paint_after : p_snap.paint_before, paint, paint_dirty, false);
+	put_back(p_use_after ? p_snap.color_after : p_snap.color_before, color, color_dirty, true);
 	record_dirty = true;
-	flush_touched(terrain);
-	save_record();
-	save_delta();
-	save_paint();
-	save_color();
-	for (TerrainPath *p : find_paths()) { // E1: the meshes follow the restored terrain
-		p->update_surface_mesh();
-		if (p->has_path_meshes()) p->rebuild_path_meshes();
-	}
-	request_viewport_redraw();
-	if (debug_log) UtilityFunctions::print("TerrainScatter: ", p_use_after ? "redo" : "undo", " '", it->second.title, "'.");
 }
 
 void TerrainScatter::on_shape_exit(TerrainArea *p_shape) {
@@ -4597,7 +4685,7 @@ void TerrainScatter::process_removals() {
 	cascade_dirty(cells); // D7: later nodes whose rules point at this node redo these cells too
 	restarted_cells += drop_stale_batch_cells(cells);
 	begin_run_if_idle(pending.empty() && !batch, run_start_usec, run_instances);
-	for (const auto &c : nearest_first(cells)) queue_cell(c.first, c.second);
+	for (const auto &c : nearest_first(cells)) queue_live_cell(c.first, c.second);
 	if (debug_log) UtilityFunctions::print("TerrainScatter '", get_name(), "': ", (int64_t)cells.size(), " cell(s) of removed areas redone (auto_update off or paused).");
 }
 

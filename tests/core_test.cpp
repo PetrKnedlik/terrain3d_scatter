@@ -313,6 +313,18 @@ int main() {
 		CHECK(!WriteRecord::parse("TERRAIN3D_SCATTER_RECORD 2\n", bad), "record: unknown version is rejected");
 		CHECK(WriteRecord::parse("TERRAIN3D_SCATTER_RECORD 1\r\n3 0 1 2 5 120\r\n", bad) && bad.get(a) == 120, "record: Windows line endings are accepted");
 
+		// undo: a step that holds one of a cell's two meshes does not bring back the whole cell
+		{
+			const std::pair<int, int> two(2, 8 + 5), one(3, 8 + 5); // a and c share the first, b is alone in the second
+			std::map<CellKey, int> step{ { a, 0 }, { b, 0 } };
+			const std::set<std::pair<int, int>> held = partly_held(r, step, { two, one }, 8);
+			CHECK(held.count(two) && !held.count(one), "undo: a cell with a mesh the step doesn't hold stays queued, a whole one doesn't");
+			step[c] = 0;
+			CHECK(partly_held(r, step, { two, one }, 8).empty(), "undo: a step with every mesh of its cells covers them");
+			step.erase(c);
+			CHECK(partly_held(r, step, { one }, 8).empty(), "undo: cells outside the step are not looked at");
+		}
+
 		// leftovers: recorded cells of owned mesh ids that no volume covers any more
 		// region (0,1) with 8 cells per region: cell (kx=2,kz=5) -> global cx=2, cz=13; (kx=3,kz=5) -> (3,13)
 		std::set<int> owned = { 3 };

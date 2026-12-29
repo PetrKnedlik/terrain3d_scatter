@@ -705,7 +705,8 @@ void TerrainCollider::_process(double p_delta) {
 	if (TerrainScatter *ts = find_scatter()) {
 		if (connected_scatter_id != ts->get_instance_id()) {
 			connected_scatter_id = ts->get_instance_id();
-			ts->connect("scatter_finished", callable_mp(this, &TerrainCollider::on_scatter_finished)); // new instances: rebuild
+			const Callable cb = callable_mp(this, &TerrainCollider::on_scatter_finished); // new instances: rebuild
+			if (!ts->is_connected("scatter_finished", cb)) ts->connect("scatter_finished", cb);
 			cfg_dirty = true;
 		}
 	}
