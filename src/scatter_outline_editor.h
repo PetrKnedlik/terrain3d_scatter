@@ -52,6 +52,11 @@ public:
 	TerrainArea *get_volume() const;
 	void set_enabled(bool p_enabled);
 	bool is_enabled() const { return enabled; }
+	// What a plain left click does on a path (the path toolbar's buttons); back to select for every other node.
+	enum ClickMode { CLICK_SELECT, CLICK_ADD, CLICK_DELETE };
+	void set_click_mode(ClickMode p_mode) { click_mode = p_mode; }
+	ClickMode get_click_mode() const { return click_mode; }
+	void set_path_closed(bool p_closed);
 
 	// Returns an EditorPlugin::AfterGUIInput value.
 	int32_t gui_input(Camera3D *p_camera, const Ref<InputEvent> &p_event);
@@ -110,6 +115,7 @@ private:
 	ScatterEditorPlugin *plugin = nullptr;
 	uint64_t volume_id = 0; // never a raw pointer: the node can be freed while selected
 	bool enabled = true;
+	ClickMode click_mode = CLICK_SELECT;
 
 	HitKind hover_kind = HIT_NONE;
 	int hover_index = -1;
@@ -167,6 +173,9 @@ private:
 	// plane drag (a two-axis square): its code (-1 = none), where the mouse ray met the plane last, the move so far
 	int drag_plane = -1;
 	Vector3 drag_plane_last, drag_plane_move;
+	Vector3 drag_axes[3]; // axis_dir when the axis or plane drag started
+	mutable uint64_t local_button_id = 0;
+	mutable bool local_button_missing = false;
 
 	String message; // shown in the viewport hint for a few seconds (e.g. "needs at least 3 points")
 	float message_timer = 0.f;
@@ -187,6 +196,8 @@ private:
 	bool tangent_world(int p_index, bool p_out, Vector3 &r_world) const;
 	// D3: a path whose points keep their own heights (height_mode Follow curve)
 	bool keeps_heights() const;
+	bool local_space() const;
+	Vector3 axis_dir(int p_axis) const;
 	// D3: screen position of the height knob of the selected path point
 	bool height_knob_screen(Camera3D *p_camera, Vector2 &r_screen) const;
 	// D3: world position of the width knob (on the right edge at the selected path point)

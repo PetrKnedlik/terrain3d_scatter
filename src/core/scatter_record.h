@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sc {
@@ -107,5 +108,18 @@ public:
 		return true;
 	}
 };
+
+// The cells of p_cells where the record lists a mesh that an undo step (p_step: map by CellKey) does not hold: putting
+// the step back does not bring back the whole cell.
+template <typename Step>
+std::set<std::pair<int, int>> partly_held(const WriteRecord &p_record, const Step &p_step, const std::set<std::pair<int, int>> &p_cells, int p_cells_per_region) {
+	std::set<std::pair<int, int>> out;
+	for (const auto &kv : p_record.cells) {
+		const CellKey &k = kv.first;
+		const std::pair<int, int> cell(k.rx * p_cells_per_region + k.kx, k.rz * p_cells_per_region + k.kz);
+		if (p_cells.count(cell) && !p_step.count(k)) out.insert(cell);
+	}
+	return out;
+}
 
 } // namespace sc

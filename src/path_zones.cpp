@@ -195,7 +195,7 @@ PathZones::PathZones(const TerrainPath &p_path) :
 	if (n < 2) return;
 	widths = p_path.widths_along(n);
 	loop = p_path.is_loop() && n > 3;
-	const float lift = p_path.get_height_mode() == 0 ? p_path.get_surface_offset() : 0.f; // a draped line floats this far above the ground
+	const float lift = p_path.get_surface_offset(); // the points float this far above the path
 	line.resize((size_t)n);
 	for (int i = 0; i < n; i++) line[(size_t)i] = { cl[i].x, cl[i].z, (float)cl[i].y - lift };
 	s = sc::bent::arc(line);
@@ -209,7 +209,7 @@ float PathZones::ground(double x, double z) {
 	if (!ts) return (float)NAN;
 	auto vertex_at = [&](int64_t p_x, int64_t p_z) {
 		const auto f = vertex.try_emplace((p_x << 32) ^ (p_z & 0xffffffff), 0.f);
-		if (f.second) f.first->second = ts->get_terrain_height(Vector3((p_x + 1e-3) * vs, 0.f, (p_z + 1e-3) * vs)); // (just inside: it rounds down)
+		if (f.second) f.first->second = ts->get_vertex_height(p_x, p_z, vs);
 		return f.first->second;
 	};
 	const double fx = std::floor(x / vs), fz = std::floor(z / vs);
@@ -651,7 +651,7 @@ const std::vector<TerrainPath::ZoneMark> &TerrainPath::get_zone_marks() {
 }
 
 bool TerrainPath::uses_rules() const {
-	if (!zones.is_empty() || has_point_banks()) return true;
+	if (is_plain_road() || !zones.is_empty() || has_point_banks()) return true;
 	if (const Ref<ScatterProfile> p = get_profile(); p.is_valid()) {
 		const Array layers = p->get_layers();
 		for (int i = 0; i < layers.size(); i++)

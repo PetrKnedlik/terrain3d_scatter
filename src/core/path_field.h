@@ -78,6 +78,7 @@ struct PathDef {
 	// blends from the unstepped slope (PathSample::ys) instead of carrying every step out as a terrace. < 0 = all of it
 	float step_reach = -1.f;
 	float slope_reach = 0.f; // P5: metres beyond the shoulder the laid-back bank may reach
+	bool keep_bed = false; // a road: bank_slope eases the ground beside it, never the dent in it
 	bool own_banks() const { return !banks.empty() && banks.size() == s.size(); }
 	std::vector<PathBanks> banks; // one per sample when points have their own (instead of sh, bank_slope and slope_reach); empty = none has
 	float flat = 0.f; // m beyond the edge the ground keeps the edge's height, before the shoulder: under a road mesh's edges
@@ -193,7 +194,7 @@ struct PathDef {
 	}
 	void update_wall() {
 		wall_t0 = wall_m = wall_reach = 0.f;
-		if (bank_slope <= 0.f && !own_banks()) return;
+		if (keep_bed || (bank_slope <= 0.f && !own_banks())) return;
 		constexpr int K = 128;
 		const float b0 = bank_at(0.f);
 		bool flat = true;
@@ -282,6 +283,16 @@ inline std::vector<float> flat_bed_profile(int p_samples = 64) {
 	return lut;
 }
 
+// A road mesh's row of vertices, p_at metres across: tilted sideways by p_max_slope (rise over run) at most, its dent kept.
+inline void limit_tilt(float *r_y, const float *p_at, int p_count, float p_max_slope) {
+	float ma = 0.f, my = 0.f, ay = 0.f, aa = 0.f;
+	for (int i = 0; i < p_count; i++) ma += p_at[i] / (float)p_count, my += r_y[i] / (float)p_count;
+	for (int i = 0; i < p_count; i++) ay += (p_at[i] - ma) * (r_y[i] - my), aa += (p_at[i] - ma) * (p_at[i] - ma);
+	if (aa < 1e-9f) return;
+	const float slope = ay / aa, off = std::min(p_max_slope, std::max(-p_max_slope, slope)) - slope;
+	for (int i = 0; i < p_count; i++) r_y[i] += off * (p_at[i] - ma);
+}
+
 // D3 "follow terrain, smoothed": moving average over p_window samples on each side, so the path does not copy every
 // bump. Ends use the samples that exist.
 inline void smooth_heights(std::vector<float> &r_y, int p_window) {
@@ -295,6 +306,32 @@ inline void smooth_heights(std::vector<float> &r_y, int p_window) {
 		out[i] = (float)((pre[b + 1] - pre[a]) / (b - a + 1));
 	}
 	r_y.swap(out);
+}
+
+// The height of a path at each centre line sample, whose points sit p_offset above it: the line's own (p_own), or the
+// ground's. p_ground(i) is the ground at sample i, NaN where there is none: the last known one goes on, or the line's own.
+template <typename F>
+inline std::vector<float> path_heights(const std::vector<float> &p_line, float p_offset, bool p_own, F &&p_ground) {
+	std::vector<float> out(p_line.size());
+	float last = NAN;
+	for (size_t i = 0; i < p_line.size(); i++) {
+		if (!p_own) {
+			const float g = p_ground(i);
+			if (std::isfinite(g)) last = g;
+		}
+		out[i] = std::isfinite(last) ? last : p_line[i] - p_offset;
+	}
+	return out;
+}
+
+inline std::vector<int> reverse_point_pairs(std::vector<int> p_pairs, int p_points) {
+	auto mirror = [&](int q) { return p_points + 1 - std::min(p_points, std::max(1, q)); };
+	for (size_t i = 0; i + 1 < p_pairs.size(); i += 2) {
+		const int from = p_pairs[i];
+		p_pairs[i] = mirror(p_pairs[i + 1]);
+		p_pairs[i + 1] = mirror(from);
+	}
+	return p_pairs;
 }
 
 // Something done to the heights along a closed line (the last sample is the first) as if it went on and on: p_do gets

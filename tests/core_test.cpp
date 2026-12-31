@@ -313,6 +313,18 @@ int main() {
 		CHECK(!WriteRecord::parse("TERRAIN3D_SCATTER_RECORD 2\n", bad), "record: unknown version is rejected");
 		CHECK(WriteRecord::parse("TERRAIN3D_SCATTER_RECORD 1\r\n3 0 1 2 5 120\r\n", bad) && bad.get(a) == 120, "record: Windows line endings are accepted");
 
+		// undo: a step that holds one of a cell's two meshes does not bring back the whole cell
+		{
+			const std::pair<int, int> two(2, 8 + 5), one(3, 8 + 5); // a and c share the first, b is alone in the second
+			std::map<CellKey, int> step{ { a, 0 }, { b, 0 } };
+			const std::set<std::pair<int, int>> held = partly_held(r, step, { two, one }, 8);
+			CHECK(held.count(two) && !held.count(one), "undo: a cell with a mesh the step doesn't hold stays queued, a whole one doesn't");
+			step[c] = 0;
+			CHECK(partly_held(r, step, { two, one }, 8).empty(), "undo: a step with every mesh of its cells covers them");
+			step.erase(c);
+			CHECK(partly_held(r, step, { one }, 8).empty(), "undo: cells outside the step are not looked at");
+		}
+
 		// leftovers: recorded cells of owned mesh ids that no volume covers any more
 		// region (0,1) with 8 cells per region: cell (kx=2,kz=5) -> global cx=2, cz=13; (kx=3,kz=5) -> (3,13)
 		std::set<int> owned = { 3 };
@@ -1204,6 +1216,39 @@ int main() {
 		printf("      river: centre %.2f, near the edge %.2f, shoulder %.2f, beyond %.2f (terrain at 5 m)\n", mid, bank, sh1, out);
 		CHECK(std::fabs(mid - (2.f - 1.5f - 5.f)) < 1e-4f && bank > mid && bank < -2.9f && sh1 > bank && sh1 < 0.f && out == 0.f,
 				"D3 carve: channel at centre height minus depth, bowl-shaped banks, shoulder blends back, untouched beyond");
+		{ // a road mesh's row: levelled, or leaning as far as allowed, with its dent as it was
+			const float at[5] = { 1.f, 0.5f, 0.f, -0.5f, -1.f }, dent[5] = { 0.f, -0.075f, -0.1f, -0.075f, 0.f };
+			bool ok = true;
+			for (float most : { 0.f, 0.1f, 1.f }) {
+				float y[5];
+				for (int i = 0; i < 5; i++) y[i] = 3.f + dent[i] + 0.4f * at[i];
+				limit_tilt(y, at, 5, most);
+				for (int i = 0; i < 5; i++) ok = ok && std::fabs(y[i] - (3.f + dent[i] + std::min(most, 0.4f) * at[i])) < 1e-4f;
+			}
+			CHECK(ok, "road mesh: sideways tilt limited, the dent kept");
+		}
+		{ // a road 1 m below its ground, 1 m blend: the blend widens to at most 3 m, and the dent stays as it was
+			PathField r0, r1;
+			PathDef road = line(0.f, 50.f, 200.f, 50.f, 2.f, 1.f, 1.f);
+			road.flat = 0.5f;
+			r0.paths.push_back(road);
+			road.bank_slope = std::tan(25.f * 0.017453293f);
+			road.slope_reach = 2.f;
+			road.keep_bed = true;
+			r1.paths.push_back(road);
+			r0.build();
+			r1.build();
+			auto steepest = [&](PathField &f) {
+				float s = 0.f;
+				for (float d = 1.5f; d <= 5.f; d += 0.05f) s = std::max(s, std::fabs(f.carve(100.f, 50.f + d + 0.05f, 3.f, tmp) - f.carve(100.f, 50.f + d, 3.f, tmp)) / 0.05f);
+				return s;
+			};
+			bool dent = true;
+			for (float d = 0.f; d <= 1.5f; d += 0.1f) dent = dent && std::fabs(r0.carve(100.f, 50.f + d, 3.f, tmp) - r1.carve(100.f, 50.f + d, 3.f, tmp)) < 1e-4f;
+			const float s0 = steepest(r0), s1 = steepest(r1);
+			printf("      road side: steepest %.2f, eased %.2f\n", s0, s1);
+			CHECK(dent && s1 < 0.6f * s0 && r1.carve(100.f, 50.f + 4.6f, 3.f, tmp) == 0.f, "road: a big step blends over a wider strip, within its limit, the dent kept");
+		}
 		{ // a road mesh's edges: the ground stays flat 1.7 m beyond the path's edge, then the same shoulder starts
 			PathField r0, r1;
 			PathDef road = line(0.f, 50.f, 200.f, 50.f, 2.f, 3.f, 2.f);
@@ -5423,6 +5468,22 @@ int main() {
 		float worst = 0.f;
 		for (int i = 0; i < 100; i++) worst = std::max(worst, std::fabs(b[i] - a[(size_t)((i + 37) % 100)]));
 		CHECK(worst < 1e-5f && a[0] == a[100], "closed path: no step at its seam, wherever that is");
+	}
+
+	{ // path heights
+		const std::vector<float> line = { 10.f, 11.f, 12.f, 13.f }, ground = { NAN, 3.f, NAN, 5.f };
+		const auto g = [&](size_t i) { return ground[i]; };
+		const auto hole = [](size_t) { return NAN; };
+		CHECK(path_heights(line, 0.5f, true, g) == std::vector<float>({ 9.5f, 10.5f, 11.5f, 12.5f }), "path heights: its own are its points' minus the offset");
+		CHECK(path_heights(line, 0.5f, false, g) == std::vector<float>({ 9.5f, 3.f, 3.f, 5.f }), "path heights: the ground's, going on over a hole");
+		CHECK(path_heights(line, 0.5f, false, hole) == path_heights(line, 0.5f, true, g), "path heights: no ground at all is the same as its own");
+	}
+
+	{ // reversed paths
+		const std::vector<int> a = { 2, 3, 5, 6 }, b = { 1, 2, 3, 5 }, wrap = { 7, 2 };
+		CHECK(reverse_point_pairs(a, 8) == std::vector<int>({ 6, 7, 3, 4 }) && reverse_point_pairs(b, 5) == std::vector<int>({ 4, 5, 1, 3 }), "reversed path: point ranges stay on their stretch, in order");
+		CHECK(reverse_point_pairs(reverse_point_pairs(a, 8), 8) == a && reverse_point_pairs(reverse_point_pairs(b, 5), 5) == b, "reversed path: twice is as it was");
+		CHECK(reverse_point_pairs(wrap, 8) == wrap, "reversed path: a range over the seam stays over it");
 	}
 
 	{ // lakes

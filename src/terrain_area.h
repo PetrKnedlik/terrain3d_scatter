@@ -503,7 +503,7 @@ public:
 	Ref<ScatterProfile> get_profile() const { return profile; }
 	void set_curve(const Ref<Curve3D> &p_curve);
 	Ref<Curve3D> get_curve() const { return curve; }
-	void set_surface_offset(float v);
+	virtual void set_surface_offset(float v);
 	float get_surface_offset() const { return surface_offset; }
 	// D1: world height of the draped outline at (x, z): terrain height + surface_offset, or p_fallback when unknown.
 	float draped_height(float p_x, float p_z, float p_fallback) const;

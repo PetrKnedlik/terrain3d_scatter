@@ -41,7 +41,7 @@
 		<member name="ground_mode" type="int" setter="set_ground_mode" getter="get_ground_mode" default="0">
 			[b]Conform to Terrain[/b] (0): the meshes go up and down with the terrain under them (kerbs, rails, hedges).
 			[b]Level Modules[/b] (1): every module is level and stands at the lowest ground under it, so a wall goes down a slope in steps. Shorter modules make smaller steps.
-			[b]Path Height[/b] (2): at the height of the path's own curve, whatever the terrain does (a pipe in the air, the rail of a bridge). Use it with [member TerrainPath.height_mode] Follow curve.
+			[b]Path Height[/b] (2): at the path's own height (its curve minus [member TerrainArea.surface_offset]), whatever the terrain does (a pipe in the air, the rail of a bridge). Use it with [member TerrainPath.height_mode] Follow curve.
 		</member>
 		<member name="height_offset" type="float" setter="set_height_offset" getter="get_height_offset" default="0.0">
 			Metres up (+) or down (-). A little below 0 sinks the foot of a wall into uneven ground.

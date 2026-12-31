@@ -529,6 +529,9 @@ Set `width`, `shoulder_width`, and optionally `bank_curve` (cross-section) and `
 
 ### Editing a path
 
+While a path is selected, its toolbar is in the 3D view's menu bar, like a Path3D's: **Select**, **Add** and **Delete**
+points (what a click does), **Close** (a loop), the selected point's handle type, and **Smooth all**.
+
 | Action | How |
 |---|---|
 | Move a point / the whole path | Drag the point / the centre |
@@ -537,7 +540,7 @@ Set `width`, `shoulder_width`, and optionally `bank_curve` (cross-section) and `
 | Delete a point | Select it, then Delete or Backspace (mouse over the 3D view; a path keeps at least 2) |
 | Bend | Drag a yellow handle; Shift+drag tilts it, Ctrl+drag puts it on the ground |
 | Point height | Drag the green arrow knob above the point, or Alt+wheel (Shift: 1 m steps) |
-| Move along one axis (paths) | Drag an axis arrow: X (red) and Z (blue) on the selected point, X / Y (green) / Z on each of its handles. Shift: fine |
+| Move along one axis (paths) | Drag an axis arrow: X (red) and Z (blue) on the selected point, X / Y (green) / Z on each of its handles. With Use Local Space (T) on, Z runs along the path and X across it. Shift: fine |
 | Point width | Drag the round knob on the edge, or Ctrl+wheel (Shift: 1 m steps) |
 
 The **Path tools** at the top of the path's inspector (collapsed at first: click the header; a volume has **Outline tools** there) are grouped as follows:
@@ -588,7 +591,28 @@ Per point, **Step** in the Path tools panel picks:
   rapid or chute.
 
 **Direction:** chevrons along the centre line show the direction of travel or flow; rivers label their spring and
-mouth. **Reverse** flips the path with its per-point data.
+mouth. **Reverse** flips the path with its per-point data and `width_curve`. Settings that name a side or a direction
+(sides of `path_meshes`, filters by side or direction, start and end shifts) follow the new direction.
+
+### TerrainRoad
+
+`TerrainRoad` is a `TerrainPath` for roads and footpaths: always a road with a road mesh, and an inspector with only the
+settings a road needs. Add it as a child of the `TerrainScatter` node and edit it like any path.
+
+| Group | Settings |
+|---|---|
+| (top) | **Enabled** |
+| Shape | **Width** (of the road and its mesh; each point can add to it); **Flat Margin** (metres beyond the width the ground is kept flat); **Blend Distance** (metres from there back into your terrain; up to three times as wide, 20 m at most, where the height difference is large); **Dent Depth** (how far the middle is sunk; 0 = flat) |
+| Height | **Follow** (*Terrain*: the smoothed ground; *Points*: the heights of the road's own points); **Smoothing** (metres) |
+| Mesh | **Material**; **Texture Length** (metres per repeat along the road); **Height Above Ground**; **Max Tilt** (degrees the mesh may lean sideways; 0 = level); **Cast Shadows**; **Rebuild Mesh** |
+
+Its points and lines lie on the road, not above it. Most settings are `TerrainPath` settings under plainer names
+(`road_blend_distance` is `shoulder_width`); scenes store the original ones. The other `TerrainPath` settings are hidden.
+
+**Converting:** select a `TerrainPath` with `path_mode` Road and press **Convert to TerrainRoad** in its inspector (one
+undo step). Its curve, settings, children and name are kept, but `bank_angle`, `steep_narrowing`, `bed_shape`,
+`mesh_spacing`, `mesh_cross_segments` and `mesh_extra_width` go to fixed values. The Output panel lists what was reset
+and which hidden settings are still in use (curling, edge textures, ...). Rivers stay `TerrainPath`.
 
 ### Paint and scattering
 
@@ -865,6 +889,9 @@ up: call `clear_all()` first.
 
 ## Upgrading from earlier builds
 
+- **0.10.0-fork, path heights:** a `TerrainPath` with `height_mode` Follow curve, and its **Path Height** meshes, now sit
+  at the points' height minus `surface_offset`, as documented: 0.5 m lower with the default offset. Press **Scatter
+  all** once in scenes that have one, or parts redone later meet the old ones in a step. A `TerrainRoad` doesn't change.
 - **0.9.0, data files:** paint areas' strokes and path meshes move from the scene into files in the data folder, and
   the files already there move into subfolders, the next time each scene is saved (see [Data files](#data-files)).
   Keep them with the project. Don't open such scenes in 0.8.0 or older.

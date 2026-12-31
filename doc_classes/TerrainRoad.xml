@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="TerrainRoad" inherits="TerrainPath" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A road or footpath with a mesh that fits the terrain, with only the settings a road needs.
+	</brief_description>
+	<description>
+		Add it as a child of a [TerrainScatter] and draw its centre line in the viewport, like a [TerrainPath]. It flattens the terrain under the road, blends it back into your ground on both sides and lays a road mesh on top.
+		It is a [TerrainPath] that is always a road with a road mesh. [member road_flat_margin] and [member road_max_tilt] are its own. [member enabled_] and the other [code]road_*[/code] properties are plainer names for [TerrainPath] settings, shown in the inspector only: scenes store the original ones. All other [TerrainPath] settings are hidden.
+		To turn an existing road into a TerrainRoad, press [b]Convert to TerrainRoad[/b] in the inspector of a [TerrainPath] whose [member TerrainPath.path_mode] is Road. A path that comes from an instanced or inherited scene is converted in that scene. For rivers use [TerrainPath].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="enabled_" type="bool" setter="set_enabled" getter="get_enabled" default="true">
+			Turns the road on or off. Off: its mesh is removed and the terrain goes back to how it was. The settings are kept.
+		</member>
+		<member name="road_width" type="float" setter="set_width" getter="get_width" default="2.0">
+			Width of the road and its mesh, in metres. A point can add to it or take from it: drag the round knob on its edge.
+		</member>
+		<member name="road_flat_margin" type="float" setter="set_road_flat_margin" getter="get_road_flat_margin" default="1.5">
+			Metres beyond [member road_width], on each side, where the ground is kept flat. It follows the width at every point. Below about 1.4 times the terrain's vertex spacing, the ground can rise through the mesh's edges.
+		</member>
+		<member name="road_blend_distance" type="float" setter="set_shoulder_width" getter="get_shoulder_width" default="1.0">
+			Metres over which the ground goes from the end of [member road_flat_margin] back to your terrain. Where the height difference is large the blend widens by itself, to three times this or 20 m at most. 0 = a hard step.
+		</member>
+		<member name="road_dent_depth" type="float" setter="set_depth" getter="get_depth" default="0.1">
+			How far the middle of the road is sunk, in metres. 0 = flat.
+		</member>
+		<member name="road_follow" type="int" setter="set_height_mode" getter="get_height_mode" default="0">
+			What sets the road's height. [b]Terrain[/b] (0): your terrain along the road, evened out over [member road_smoothing]. [b]Points[/b] (1): the heights of the road's own points, for ramps and embankments. Changing a point's height in the viewport switches to Points.
+		</member>
+		<member name="road_smoothing" type="float" setter="set_smoothing_length" getter="get_smoothing_length" default="3.0">
+			Metres along the road over which bumps are evened out. 0 = none. Used only when [member road_follow] is Terrain.
+		</member>
+		<member name="road_material" type="Material" setter="set_mesh_material" getter="get_mesh_material">
+			Material of the road mesh. Empty = plain grey. UV x runs across the road (0 left edge, 1 right edge), y along it (see [member road_texture_length]). Vertex colour alpha is 1 in the middle and 0 at the edges, for materials that fade them out.
+		</member>
+		<member name="road_texture_length" type="float" setter="set_uv_scale" getter="get_uv_scale" default="2.0">
+			Metres of road covered by one repeat of the texture. Larger = the texture is stretched longer. Across the road the texture always fits the width once.
+		</member>
+		<member name="road_height_above_ground" type="float" setter="set_mesh_offset" getter="get_mesh_offset" default="0.05">
+			Metres the mesh sits above the ground, so the two don't flicker.
+		</member>
+		<member name="road_max_tilt" type="float" setter="set_road_max_tilt" getter="get_road_max_tilt" default="0.0">
+			How far the mesh may lean sideways, in degrees. 0 = always level across. The ground isn't changed: where it leans more, the mesh is lifted clear of the higher side.
+		</member>
+		<member name="road_cast_shadows" type="bool" setter="set_mesh_cast_shadows" getter="get_mesh_cast_shadows" default="false">
+			Whether the road mesh casts shadows.
+		</member>
+		<member name="road_rebuild_mesh_now" type="Callable" setter="" getter="get_btn_rebuild_mesh">
+			Rebuilds the road mesh from the terrain as it is now. It normally rebuilds by itself; use this after changing the terrain by other means.
+		</member>
+	</members>
+</class>

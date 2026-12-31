@@ -176,6 +176,17 @@ private:
 	void on_point_width_changed(double p_value);
 	void on_circle_pressed();
 	void refresh_outline_toolbar();
+	// The path toolbar in the 3D view's menu bar, like Path3D's, while a path is selected.
+	HBoxContainer *path_bar = nullptr;
+	Button *path_mode_button[3] = {}; // ScatterOutlineEditor::ClickMode
+	Button *path_close_button = nullptr;
+	OptionButton *path_handle_mode = nullptr;
+	Button *path_smooth_button = nullptr;
+	void create_path_bar();
+	void refresh_path_bar();
+	void on_path_mode_pressed(int p_mode);
+	void on_path_close_toggled(bool p_on);
+	void on_path_handle_mode_selected(int p_index);
 	Camera3D *camera_for_overlay(Control *p_overlay) const;
 	String compute_status() const;
 	String compute_status_body(TerrainScatter *p_target) const;
